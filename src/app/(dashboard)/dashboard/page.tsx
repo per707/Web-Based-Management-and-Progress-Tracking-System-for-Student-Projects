@@ -52,17 +52,26 @@ export default async function DashboardPage() {
       );
     }
 
-    // Load group details, submissions and chapters
-    const chapters = await prisma.deliverableTask.findMany({
-      where: { category: { code: "CHAPTERS" } },
-      orderBy: { sequence: "asc" },
-      include: {
-        submissions: {
-          where: { groupId: group.id },
-          include: { submittedBy: true },
+    // Load group details, submissions and chapters in parallel
+    const [chapters, tk2SubmissionsCount] = await Promise.all([
+      prisma.deliverableTask.findMany({
+        where: { category: { code: "CHAPTERS" } },
+        orderBy: { sequence: "asc" },
+        include: {
+          submissions: {
+            where: { groupId: group.id },
+            include: { submittedBy: true },
+          },
         },
-      },
-    });
+      }),
+      prisma.submission.count({
+        where: {
+          groupId: group.id,
+          task: { code: "TK2" },
+          status: "APPROVED",
+        },
+      }),
+    ]);
 
     const hasAdvisorLocked = Boolean(group.isLocked && group.advisorId);
     const isPendingAdvisor = group.status === "PENDING_ADVISOR" || Boolean(group.advisorId && !group.isLocked);
@@ -70,14 +79,6 @@ export default async function DashboardPage() {
     const approvedChaptersCount = chapters.filter(
       (c) => c.submissions[0]?.status === "APPROVED"
     ).length;
-
-    const tk2SubmissionsCount = await prisma.submission.count({
-      where: {
-        groupId: group.id,
-        task: { code: "TK2" },
-        status: "APPROVED",
-      },
-    });
 
     // Calculate overall progress percentage
     let progressScore = 0;

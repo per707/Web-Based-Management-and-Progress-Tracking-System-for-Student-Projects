@@ -16,18 +16,45 @@ export default async function DashboardLayout({
     redirect("/login");
   }
 
-  const demoUsers = await getDemoUsers();
-
-  // Load all task categories with tasks
-  const taskCategories = await prisma.taskCategory.findMany({
-    orderBy: { sequence: "asc" },
-    include: {
-      tasks: {
-        orderBy: { sequence: "asc" },
-        include: { prerequisiteTask: true },
+  // Fire independent queries concurrently with Promise.all to eliminate sequential network waterfalls
+  const [demoUsers, taskCategories, notifications, pendingCount, previewGroup] = await Promise.all([
+    getDemoUsers(),
+    prisma.taskCategory.findMany({
+      orderBy: { sequence: "asc" },
+      include: {
+        tasks: {
+          orderBy: { sequence: "asc" },
+          include: { prerequisiteTask: true },
+        },
       },
-    },
-  });
+    }),
+    prisma.notification.findMany({
+      where: { userId: user.id },
+      orderBy: [{ isRead: "asc" }, { createdAt: "desc" }],
+      take: 15,
+    }),
+    user.role === "ADVISOR"
+      ? prisma.submission.count({
+          where: {
+            status: "SUBMITTED_TIER1",
+            group: { advisorId: user.id },
+          },
+        })
+      : user.role === "INSTRUCTOR"
+      ? prisma.submission.count({
+          where: { status: "SUBMITTED_TIER2" },
+        })
+      : Promise.resolve(0),
+    user.role === "INSTRUCTOR" || user.role === "ADMIN"
+      ? prisma.projectGroup.findFirst({
+          include: {
+            advisor: true,
+            members: { include: { user: true } },
+            topicDefense: true,
+          },
+        })
+      : Promise.resolve(null),
+  ]);
 
   // Determine current group for user
   let activeGroup: any = null;
@@ -36,14 +63,7 @@ export default async function DashboardLayout({
   } else if (user?.role === "ADVISOR") {
     activeGroup = user.advisedGroups[0] || null;
   } else {
-    // For instructor/admin, default to group 1 for preview context
-    activeGroup = await prisma.projectGroup.findFirst({
-      include: {
-        advisor: true,
-        members: { include: { user: true } },
-        topicDefense: true,
-      },
-    });
+    activeGroup = previewGroup;
   }
 
   // Fetch all submissions for active group to evaluate unlocks
@@ -65,31 +85,8 @@ export default async function DashboardLayout({
     }
   }
 
-  // Count pending items for review queues (Admin does NOT review)
-  let tier1Pending = 0;
-  let tier2Pending = 0;
-  if (user?.role === "ADVISOR") {
-    tier1Pending = await prisma.submission.count({
-      where: {
-        status: "SUBMITTED_TIER1",
-        group: { advisorId: user.id },
-      },
-    });
-  }
-  if (user?.role === "INSTRUCTOR") {
-    tier2Pending = await prisma.submission.count({
-      where: { status: "SUBMITTED_TIER2" },
-    });
-  }
-
-  // Load notifications for current user (prioritize unread first)
-  const notifications = user
-    ? await prisma.notification.findMany({
-      where: { userId: user.id },
-      orderBy: [{ isRead: "asc" }, { createdAt: "desc" }],
-      take: 15,
-    })
-    : [];
+  const tier1Pending = user.role === "ADVISOR" ? pendingCount : 0;
+  const tier2Pending = user.role === "INSTRUCTOR" ? pendingCount : 0;
 
   return (
     <div className="h-screen flex flex-col bg-slate-50 overflow-hidden">
