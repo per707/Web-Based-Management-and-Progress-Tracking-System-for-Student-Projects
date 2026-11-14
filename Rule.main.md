@@ -1,9 +1,9 @@
 # Rule.main: เอกสารวิเคราะห์สถาปัตยกรรม การทำงาน ช่องโหว่ และแผนการพัฒนาระบบ
 ## ระบบบริหารจัดการวิชาโครงการ (Student Project Management System)
 
-> **เวอร์ชันเอกสาร:** 1.5.0  
+> **เวอร์ชันเอกสาร:** 1.6.0  
 > **ปรับปรุงล่าสุด:** วันที่ 14 พฤศจิกายน 2569  
-> **สถานะโครงการ:** ผ่านการติดตั้งระบบคลังโครงงาน (`/projects` & `/projects/[id]`), ระบบดูตัวอย่างเอกสาร (Document Preview Modal), ระบบตรวจงานแบบยืดหยุ่น (Optional Comment on Approve), แดชบอร์ด Minimalist พร้อม Connected Timeline Stepper, ระบบ Private Storage (`uploads/`) ผ่าน Protected API Route Handler พร้อมป้องกัน Path Traversal, การตรวจสอบ Magic Bytes ป้องกัน MIME Spoofing, การจัดเก็บไฟล์ขยะอัตโนมัติ (Orphan GC), การค้นหาภาษาไทยแบบ Unicode NFC & URL Sync, ระบบถอนผลการอนุมัติด่าน 1 (Review Retraction/Undo), การทำ Database Indexing ครบทุก Foreign Key/Query Path, การแก้ปัญหา Over-fetching & Count Metrics, และการคุ้มกันคำสั่งตรวจงานด้วย Database Transactions ป้องกัน Race Condition  
+> **สถานะโครงการ:** ผ่านการย้ายฐานข้อมูลสู่ **Supabase PostgreSQL (Singapore Region: ap-southeast-1)** พร้อมเชื่อมต่อผ่าน PgBouncer Connection Pooler (Port 6543) และ Direct URL (Port 5432), การติดตั้งระบบคลังโครงงาน (`/projects` & `/projects/[id]`), ระบบดูตัวอย่างเอกสาร (Document Preview Modal), ระบบตรวจงานแบบยืดหยุ่น (Optional Comment on Approve), แดชบอร์ด Minimalist พร้อม Connected Timeline Stepper, ระบบ Private Storage (`uploads/`) ผ่าน Protected API Route Handler พร้อมป้องกัน Path Traversal, การตรวจสอบ Magic Bytes ป้องกัน MIME Spoofing, การจัดเก็บไฟล์ขยะอัตโนมัติ (Orphan GC), การค้นหาภาษาไทยแบบ Unicode NFC & URL Sync, ระบบถอนผลการอนุมัติด่าน 1 (Review Retraction/Undo), การทำ Database Indexing ครบทุก Foreign Key/Query Path, และการคุ้มกันคำสั่งตรวจงานด้วย Database Transactions ป้องกัน Race Condition  
 > **ตำแหน่งไฟล์:** Root Directory (`Rule.main.md` และ `Rule.main`)
 
 ---
