@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { supabaseAdmin, SUBMISSIONS_BUCKET } from "@/lib/supabase";
 import fs from "node:fs/promises";
 import path from "node:path";
 
@@ -80,29 +81,43 @@ export async function GET(
     }
   }
 
-  // 4. File Resolution from Secure Private Storage (Fallback to public/uploads if needed during migration)
-  const primaryPath = path.join(process.cwd(), "uploads", safeFilename);
-  const fallbackPath = path.join(process.cwd(), "public", "uploads", safeFilename);
+  // 4. File Resolution: First look in Supabase Cloud Storage (submissions bucket)
+  let fileBuffer: Buffer | null = null;
 
-  let targetPath = primaryPath;
   try {
-    await fs.access(primaryPath);
-    targetPath = primaryPath;
-  } catch {
+    const { data: fileBlob, error: downloadError } = await supabaseAdmin.storage
+      .from(SUBMISSIONS_BUCKET)
+      .download(safeFilename);
+
+    if (fileBlob && !downloadError) {
+      const arrayBuffer = await fileBlob.arrayBuffer();
+      fileBuffer = Buffer.from(arrayBuffer);
+    }
+  } catch (err) {
+    console.warn("Supabase storage read attempt failed, checking local disk fallback:", err);
+  }
+
+  // Fallback to local storage (uploads/ or public/uploads) for legacy compatibility
+  if (!fileBuffer) {
+    const primaryPath = path.join(process.cwd(), "uploads", safeFilename);
+    const fallbackPath = path.join(process.cwd(), "public", "uploads", safeFilename);
+
     try {
-      await fs.access(fallbackPath);
-      targetPath = fallbackPath;
+      fileBuffer = await fs.readFile(primaryPath);
     } catch {
-      return new NextResponse("Not Found: ไม่พบไฟล์เอกสารนี้ในระบบจัดเก็บ", {
-        status: 404,
-        headers: { "Content-Type": "text/plain; charset=utf-8" },
-      });
+      try {
+        fileBuffer = await fs.readFile(fallbackPath);
+      } catch {
+        return new NextResponse("Not Found: ไม่พบไฟล์เอกสารนี้ในระบบจัดเก็บ", {
+          status: 404,
+          headers: { "Content-Type": "text/plain; charset=utf-8" },
+        });
+      }
     }
   }
 
-  // 5. Read and stream file with strict caching and content headers
+  // 5. Stream file with strict caching and content headers
   try {
-    const fileBuffer = await fs.readFile(targetPath);
     const ext = path.extname(safeFilename).toLowerCase();
 
     let contentType = "application/octet-stream";
@@ -122,7 +137,7 @@ export async function GET(
       submission?.fileName || decodedFilename
     );
 
-    return new NextResponse(fileBuffer, {
+    return new NextResponse(new Uint8Array(fileBuffer), {
       status: 200,
       headers: {
         "Content-Type": contentType,

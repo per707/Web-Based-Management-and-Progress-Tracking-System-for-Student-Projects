@@ -1,9 +1,9 @@
 # Rule.main: เอกสารวิเคราะห์สถาปัตยกรรม การทำงาน ช่องโหว่ และแผนการพัฒนาระบบ
 ## ระบบบริหารจัดการวิชาโครงการ (Student Project Management System)
 
-> **เวอร์ชันเอกสาร:** 1.7.0  
-> **ปรับปรุงล่าสุด:** วันที่ 14 พฤศจิกายน 2569  
-> **สถานะโครงการ:** ผ่านการย้ายฐานข้อมูลสู่ **Supabase PostgreSQL (Singapore Region: ap-southeast-1)** พร้อมเชื่อมต่อผ่าน PgBouncer Connection Pooler (Port 6543) และ Direct URL (Port 5432), การเปิดใช้งาน **Row Level Security (RLS) ครบทั้ง 13 ตาราง** เพื่อความปลอดภัยระดับสูงสุดและผ่านการตรวจสอบของ Supabase Security Advisor, การติดตั้งระบบคลังโครงงาน (`/projects` & `/projects/[id]`), ระบบดูตัวอย่างเอกสาร (Document Preview Modal), ระบบตรวจงานแบบยืดหยุ่น (Optional Comment on Approve), แดชบอร์ด Minimalist พร้อม Connected Timeline Stepper, ระบบ Private Storage (`uploads/`) ผ่าน Protected API Route Handler พร้อมป้องกัน Path Traversal, การตรวจสอบ Magic Bytes ป้องกัน MIME Spoofing, การจัดเก็บไฟล์ขยะอัตโนมัติ (Orphan GC), การค้นหาภาษาไทยแบบ Unicode NFC & URL Sync, ระบบถอนผลการอนุมัติด่าน 1 (Review Retraction/Undo), การทำ Database Indexing ครบทุก Foreign Key/Query Path, และการคุ้มกันคำสั่งตรวจงานด้วย Database Transactions ป้องกัน Race Condition  
+> **เวอร์ชันเอกสาร:** 1.8.0  
+> **ปรับปรุงล่าสุด:** วันที่ 15 พฤศจิกายน 2569  
+> **สถานะโครงการ:** ผ่านการย้ายฐานข้อมูลและระบบจัดเก็บไฟล์สู่ **Supabase Cloud (Singapore Region: ap-southeast-1)** อย่างสมบูรณ์แบบ: ทั้ง **Supabase PostgreSQL** เชื่อมต่อผ่าน PgBouncer Pooler และเปิดใช้งาน **Row Level Security (RLS) ครบทั้ง 13 ตาราง**, และ **Supabase Cloud Storage (Private Bucket: `submissions`)** สำหรับจัดเก็บไฟล์เอกสารจริง (PDF/DOCX) หมดปัญหาพื้นที่ฮาร์ดดิสก์เซิร์ฟเวอร์เต็ม 100%, พร้อมระบบคลังโครงงาน (`/projects`), ดูตัวอย่างเอกสาร (Document Preview Modal), ตรวจงานแบบยืดหยุ่น, Connected Timeline Stepper, Protected API Route Handler, ตรวจสอบ Magic Bytes, ลบไฟล์ขยะอัตโนมัติ (Orphan GC), การค้นหา Unicode NFC & URL Sync, ถอนผลอนุมัติด่าน 1 (Undo Approval), Database Indexing ครบทุกจุด, และ Database Transactions ป้องกัน Race Condition  
 > **ตำแหน่งไฟล์:** Root Directory (`Rule.main.md` และ `Rule.main`)
 
 ---
@@ -232,6 +232,11 @@
 ## 7. การวิเคราะห์ช่องโหว่ด้านความปลอดภัยและการแก้ไข (Security Vulnerabilities & Hardening)
 
 ### 7.1 ช่องโหว่ที่ได้รับการแก้ไขแล้ว (Fixed Vulnerabilities & Database Optimizations)
+* ✅ **Supabase Cloud Storage Integration (Private Bucket: `submissions`):** ย้ายการจัดเก็บไฟล์เอกสารจริง (PDF และ Word DOCX) จาก Local Disk โฟลเดอร์ `uploads/` บนเครื่องเซิร์ฟเวอร์ ไปจัดเก็บบน **Supabase Cloud Storage (Bucket: `submissions`)** อย่างสมบูรณ์ เชื่อมต่อด้วย `@supabase/supabase-js` ผ่าน Admin Secret Key ทำให้:
+  1. หมดปัญหาพื้นที่ฮาร์ดดิสก์ของเครื่องเซิร์ฟเวอร์เต็ม (Zero Local Storage Usage)
+  2. ไฟล์คงอยู่ถาวรบนคลาวด์ ไม่สูญหายแม้เครื่องเซิร์ฟเวอร์จะรีสตาร์ทหรือ Deploy ใหม่บน Serverless/Vercel
+  3. ตั้งค่าเป็น **Private Bucket** เพื่อไม่ให้บุคคลภายนอกเข้าถึงไฟล์ได้โดยตรง และคงระบบคัดกรองสิทธิ์ 3 ชั้นผ่าน Protected API Route Handler `/api/files/[filename]` ไว้อย่างเข้มงวด
+  4. ระบบ Single-Box Overwrite และ Orphan Garbage Collection สั่งลบไฟล์เก่าบน Cloud Storage ทันทีเมื่อนักศึกษาสลับนามสกุลไฟล์ (.docx ↔ .pdf) หรือเมื่อมีการสั่งยุบกลุ่มโครงงาน
 * ✅ **Supabase PostgreSQL Row Level Security (RLS) Lockdown:** เปิดใช้งาน RLS บนทุกตารางใน schema `public` ครบทั้ง 13 ตาราง (`ALTER TABLE "..." ENABLE ROW LEVEL SECURITY;`) เพื่อป้องกันความเสี่ยงจากการที่ Supabase PostgREST นำตารางไปเปิดเป็น Public HTTP REST API โดยอัตโนมัติ ซึ่งเดิมทีแสดงสถานะเตือนสีแดง `UNRESTRICTED` และ `RLS Disabled in Public` บน Supabase Security Advisor เมื่อเปิด RLS ตารางทั้งหมดจะถูกปิดกั้นการเข้าถึงจากภายนอกผ่าน anon API Key (Deny-by-default) ในขณะที่ระบบ Next.js Server Action เชื่อมต่อผ่าน Prisma โดยใช้ Superuser role (`postgres`) ซึ่งมีสิทธิ์ `BYPASSRLS` โดยตรง ทำให้ระบบทำงานได้อย่างราบรื่น 100% ไม่มีผลกระทบใดๆ ต่อฟังก์ชันการทำงาน และผ่านเกณฑ์ความปลอดภัยของ Supabase Linter (Splinter) ครบถ้วน
 * ✅ **Database Indexing & Foreign Key Optimization:** เพิ่ม Composite Indexes และ Single-column Indexes ครอบคลุมคอลัมน์ที่มีการสืบค้นและจัดเรียงบ่อย: `ProjectGroup(advisorId, isLocked)`, `ProjectGroup(status)`, `GroupMember(userId, status)`, `Submission(status, submittedAt)`, `Submission(groupId, status)`, `Submission(submittedById)`, `Feedback(submissionId)`, `Feedback(reviewerId)`, `TopicDefense(status, scheduledDate)`, `Notification(userId, isRead, createdAt)`, `Announcement(isPinned, createdAt)`, และ `ExamSchedule(examType, examDate)` ขจัดปัญหา Full Table Scan (Seq Scan) 100%
 * ✅ **Database-Level Unique Constraint on `studentCode`:** เพิ่ม `@unique` บนฟิลด์ `studentCode` ในระดับฐานข้อมูล ป้องกันข้อผิดพลาดข้อมูลซ้ำจาก Race Condition หรือ Concurrent Creation

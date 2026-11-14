@@ -1,6 +1,7 @@
 // Clean Slate Seeder for Student Project Management System
 // Resets the system with all users, tasks, and schedules, but ZERO groups and ZERO submissions!
 import { PrismaClient } from "@prisma/client";
+import { createClient } from "@supabase/supabase-js";
 import { addDays, subDays, startOfWeek } from "date-fns";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -22,6 +23,25 @@ async function main() {
   await prisma.weeklyTk2Schedule.deleteMany();
   await prisma.semesterConfig.deleteMany();
   await prisma.user.deleteMany();
+
+  // Clean Supabase Cloud Storage bucket 'submissions'
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "https://ooeoyqueyxfzhcxwcjur.supabase.co";
+  const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+  if (supabaseKey) {
+    try {
+      const supabase = createClient(supabaseUrl, supabaseKey, {
+        auth: { persistSession: false, autoRefreshToken: false },
+      });
+      const { data: files } = await supabase.storage.from("submissions").list();
+      if (files && files.length > 0) {
+        const fileNames = files.map((f) => f.name);
+        await supabase.storage.from("submissions").remove(fileNames);
+        console.log(`🧹 Cleaned ${fileNames.length} files from Supabase Storage 'submissions' bucket!`);
+      }
+    } catch (err) {
+      console.warn("Could not clean Supabase Storage files during clean seed:", err);
+    }
+  }
 
   // Clean both uploads and public/uploads folders so no leftover files clutter the system
   for (const dirName of ["uploads", path.join("public", "uploads")]) {

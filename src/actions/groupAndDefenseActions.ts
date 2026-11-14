@@ -5,6 +5,7 @@
 import { revalidatePath } from "next/cache";
 import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { supabaseAdmin, SUBMISSIONS_BUCKET } from "@/lib/supabase";
 import fs from "node:fs/promises";
 import path from "node:path";
 
@@ -222,10 +223,15 @@ export async function disbandProjectGroupAction(groupId: string) {
     return { error: "เฉพาะหัวหน้ากลุ่มเท่านั้นที่มีสิทธิ์ยุบกลุ่มโครงงาน" };
   }
 
-  // Clean up any uploaded physical files from private and legacy storage before deleting group
+  // Clean up any uploaded physical files from Supabase Cloud Storage and local storage before deleting group
   for (const sub of group.submissions) {
     if (sub.filePath) {
       const fileName = path.basename(sub.filePath);
+      try {
+        await supabaseAdmin.storage.from(SUBMISSIONS_BUCKET).remove([fileName]);
+      } catch (err) {
+        console.warn("Could not remove file from Supabase Storage during group disband:", err);
+      }
       const filePath = path.join(process.cwd(), "uploads", fileName);
       const legacyPath = path.join(process.cwd(), "public", "uploads", fileName);
       try { await fs.unlink(filePath); } catch {}

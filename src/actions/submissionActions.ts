@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { supabaseAdmin, SUBMISSIONS_BUCKET } from "@/lib/supabase";
 import fs from "node:fs/promises";
 import path from "node:path";
 
@@ -151,35 +152,53 @@ export async function submitDeliverableAction(formData: FormData) {
     }
   }
 
-  // Ensure private upload directory exists (outside public/)
-  const uploadDir = path.join(process.cwd(), "uploads");
-  await fs.mkdir(uploadDir, { recursive: true });
-
   // Single Box Overwrite: create predictable file name based on group and task/week
   const safeGroup = groupId.replace(/[^a-zA-Z0-9_-]/g, "");
   const safeTask = taskId.replace(/[^a-zA-Z0-9_-]/g, "");
   const weekSuffix = weekNumber ? `_w${weekNumber}` : "";
   const baseFileName = `submission_${safeGroup}_${safeTask}${weekSuffix}`;
   const storedFileName = `${baseFileName}${fileExt}`;
-  const fullFilePath = path.join(uploadDir, storedFileName);
-
-  // Clean up any orphan file with alternate extension (e.g. switching .docx -> .pdf)
   const alternateExt = fileExt === ".pdf" ? ".docx" : ".pdf";
-  const alternateFilePath = path.join(uploadDir, `${baseFileName}${alternateExt}`);
+  const alternateFileName = `${baseFileName}${alternateExt}`;
+
+  // 1. Clean up alternate extension from Supabase Cloud Storage
   try {
-    await fs.unlink(alternateFilePath);
-  } catch {
-    // Ignore if alternate file doesn't exist
+    await supabaseAdmin.storage.from(SUBMISSIONS_BUCKET).remove([alternateFileName]);
+  } catch (err) {
+    console.warn("Could not remove alternate file from Supabase Storage:", err);
   }
 
-  // Also clean up from legacy public/uploads if existing
-  const legacyPath = path.join(process.cwd(), "public", "uploads", storedFileName);
-  const legacyAltPath = path.join(process.cwd(), "public", "uploads", `${baseFileName}${alternateExt}`);
-  try { await fs.unlink(legacyPath); } catch {}
-  try { await fs.unlink(legacyAltPath); } catch {}
+  // 2. Upload file directly to Supabase Cloud Storage (Private Bucket)
+  let uploadMimeType = file.type || "application/octet-stream";
+  if (fileExt === ".pdf") {
+    uploadMimeType = "application/pdf";
+  } else if (fileExt === ".docx") {
+    uploadMimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+  }
 
-  // Write file to secure private storage
-  await fs.writeFile(fullFilePath, fileBuffer);
+  const { error: storageError } = await supabaseAdmin.storage
+    .from(SUBMISSIONS_BUCKET)
+    .upload(storedFileName, fileBuffer, {
+      contentType: uploadMimeType,
+      upsert: true,
+    });
+
+  if (storageError) {
+    console.error("Supabase Storage upload error:", storageError);
+    return { error: `เกิดข้อผิดพลาดในการอัปโหลดไฟล์ไปยัง Supabase Cloud Storage: ${storageError.message}` };
+  }
+
+  // 3. (Optional Local Mirror) Clean up & write locally for dev fallback
+  try {
+    const uploadDir = path.join(process.cwd(), "uploads");
+    await fs.mkdir(uploadDir, { recursive: true });
+    await fs.writeFile(path.join(uploadDir, storedFileName), fileBuffer);
+    await fs.unlink(path.join(uploadDir, alternateFileName)).catch(() => {});
+    await fs.unlink(path.join(process.cwd(), "public", "uploads", storedFileName)).catch(() => {});
+    await fs.unlink(path.join(process.cwd(), "public", "uploads", alternateFileName)).catch(() => {});
+  } catch {
+    // Local write failure should not block cloud submission
+  }
 
   // Protected API route URL (authenticated & authorized only)
   const protectedFilePath = `/api/files/${storedFileName}`;
