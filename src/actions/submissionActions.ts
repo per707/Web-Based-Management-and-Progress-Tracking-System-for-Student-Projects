@@ -1,0 +1,507 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { getCurrentUser } from "@/lib/auth";
+import { prisma } from "@/lib/prisma";
+import fs from "node:fs/promises";
+import path from "node:path";
+
+export async function submitDeliverableAction(formData: FormData) {
+  const user = await getCurrentUser();
+  if (!user) {
+    return { error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" };
+  }
+
+  const taskId = formData.get("taskId") as string;
+  const groupId = formData.get("groupId") as string;
+  const weekNumberStr = formData.get("weekNumber") as string | null;
+  const weekNumber = weekNumberStr ? parseInt(weekNumberStr, 10) : null;
+  const file = formData.get("file") as File | null;
+
+  if (!groupId || !taskId) {
+    return { error: "ข้อมูลกลุ่มหรือหัวข้องานไม่ถูกต้อง" };
+  }
+
+  // Validate group membership
+  const isMember = user.groupMemberships.some(
+    (m) => m.groupId === groupId && m.status === "ACCEPTED"
+  );
+  if (!isMember && user.role !== "ADMIN") {
+    return { error: "คุณไม่มีสิทธิ์ส่งงานในกลุ่มนี้" };
+  }
+
+  // Fetch group and task to enforce backend gate rules
+  const group = await prisma.projectGroup.findUnique({
+    where: { id: groupId },
+    include: { topicDefense: true },
+  });
+  const task = await prisma.deliverableTask.findUnique({
+    where: { id: taskId },
+    include: { prerequisiteTask: true },
+  });
+
+  if (!group || !task) {
+    return { error: "ไม่พบข้อมูลกลุ่มหรือหัวข้องาน" };
+  }
+
+  // Gate 1: Topic Defense Rule
+  if (task.requiresTopicDefense && group.topicDefense?.status !== "PASSED") {
+    return { error: "กลุ่มของคุณยังไม่ผ่านการสอบนำเสนอหัวข้อ (Topic Defense Gate) จึงยังไม่ได้รับสิทธิ์ส่งงานนี้" };
+  }
+
+  // Gate 2: Sequential Prerequisite Rule (บทที่ 1-5 ต้องส่งเรียงลำดับ)
+  if (task.isSequentialPrerequisite && task.prerequisiteTaskId) {
+    const prereqSub = await prisma.submission.findUnique({
+      where: {
+        groupId_taskId_weekNumber: {
+          groupId,
+          taskId: task.prerequisiteTaskId,
+          weekNumber: 0,
+        },
+      },
+    });
+    if (!prereqSub || prereqSub.status !== "APPROVED") {
+      const prereqTitle = task.prerequisiteTask?.title || "ขั้นตอนก่อนหน้า";
+      return {
+        error: `ต้องได้รับการอนุมัติผ่านสมบูรณ์ใน "${prereqTitle}" จากอาจารย์ประจำวิชาก่อน จึงจะส่งขั้นตอนนี้ได้`,
+      };
+    }
+  }
+
+  if (!file || file.size === 0) {
+    return { error: "กรุณาเลือกไฟล์เอกสารที่ต้องการส่ง" };
+  }
+
+  // Check file constraints: .pdf or .docx, max 25MB
+  const allowedExtensions = [".pdf", ".docx"];
+  const fileExt = path.extname(file.name).toLowerCase();
+  if (!allowedExtensions.includes(fileExt)) {
+    return { error: "อนุญาตเฉพาะไฟล์นามสกุล .pdf หรือ .docx เท่านั้น" };
+  }
+
+  const maxBytes = 25 * 1024 * 1024; // 25 MB
+  if (file.size > maxBytes) {
+    return { error: "ขนาดไฟล์ต้องไม่เกิน 25 MB" };
+  }
+
+  // Inspect Magic Bytes to prevent MIME-type spoofing (e.g. renaming .exe/.sh to .pdf)
+  const arrayBuffer = await file.arrayBuffer();
+  const fileBuffer = Buffer.from(arrayBuffer);
+  const headerBytes = fileBuffer.subarray(0, 4);
+
+  if (fileExt === ".pdf") {
+    // PDF Magic Bytes: %PDF (% = 0x25, P = 0x50, D = 0x44, F = 0x46)
+    const isPdf =
+      headerBytes[0] === 0x25 &&
+      headerBytes[1] === 0x50 &&
+      headerBytes[2] === 0x44 &&
+      headerBytes[3] === 0x46;
+    if (!isPdf) {
+      return { error: "เนื้อหาของไฟล์ไม่ใช่รูปแบบ PDF ที่ถูกต้อง (MIME-Type Mismatch)" };
+    }
+  } else if (fileExt === ".docx") {
+    // DOCX (Zip archive) Magic Bytes: PK\x03\x04 (P = 0x50, K = 0x4B, 0x03, 0x04)
+    const isDocx =
+      headerBytes[0] === 0x50 &&
+      headerBytes[1] === 0x4B &&
+      headerBytes[2] === 0x03 &&
+      headerBytes[3] === 0x04;
+    if (!isDocx) {
+      return { error: "เนื้อหาของไฟล์ไม่ใช่รูปแบบ Word (.docx) ที่ถูกต้อง (MIME-Type Mismatch)" };
+    }
+  }
+
+  const safeWeek = weekNumber || 0;
+
+  // Gate 3: For TK2 weekly submissions (weekNumber > 0), verify schedule date range on the server!
+  if (safeWeek > 0) {
+    const schedule = await prisma.weeklyTk2Schedule.findUnique({
+      where: { weekNumber: safeWeek },
+    });
+    if (!schedule) {
+      return { error: `ไม่พบตารางกำหนดการของสัปดาห์ที่ ${safeWeek}` };
+    }
+    const now = new Date();
+    if (now < new Date(schedule.startDate)) {
+      return {
+        error: `ยังไม่ถึงกำหนดเวลาส่งรายงานของสัปดาห์ที่ ${safeWeek} (จะเปิดให้ส่งวันที่ ${new Date(schedule.startDate).toLocaleDateString("th-TH")})`,
+      };
+    }
+  }
+
+  // Check existing submission: Enforce Unsubmit-Before-Overwrite rule
+  const existing = await prisma.submission.findUnique({
+    where: {
+      groupId_taskId_weekNumber: {
+        groupId,
+        taskId,
+        weekNumber: safeWeek,
+      },
+    },
+  });
+
+  if (existing) {
+    if (existing.status === "APPROVED") {
+      return { error: "งานนี้ได้รับการอนุมัติผ่านสมบูรณ์แล้ว ไม่สามารถส่งไฟล์ทับได้" };
+    }
+    if (existing.status === "SUBMITTED_TIER1" || existing.status === "SUBMITTED_TIER2") {
+      return {
+        error: "งานนี้อยู่ในคิวรอตรวจของอาจารย์แล้ว หากต้องการแก้ไขหรือเปลี่ยนไฟล์ใหม่ กรุณากดยกเลิกการส่ง (Unsubmit / Recall) ก่อน จึงจะสามารถส่งไฟล์ใหม่ได้",
+      };
+    }
+  }
+
+  // Ensure private upload directory exists (outside public/)
+  const uploadDir = path.join(process.cwd(), "uploads");
+  await fs.mkdir(uploadDir, { recursive: true });
+
+  // Single Box Overwrite: create predictable file name based on group and task/week
+  const safeGroup = groupId.replace(/[^a-zA-Z0-9_-]/g, "");
+  const safeTask = taskId.replace(/[^a-zA-Z0-9_-]/g, "");
+  const weekSuffix = weekNumber ? `_w${weekNumber}` : "";
+  const baseFileName = `submission_${safeGroup}_${safeTask}${weekSuffix}`;
+  const storedFileName = `${baseFileName}${fileExt}`;
+  const fullFilePath = path.join(uploadDir, storedFileName);
+
+  // Clean up any orphan file with alternate extension (e.g. switching .docx -> .pdf)
+  const alternateExt = fileExt === ".pdf" ? ".docx" : ".pdf";
+  const alternateFilePath = path.join(uploadDir, `${baseFileName}${alternateExt}`);
+  try {
+    await fs.unlink(alternateFilePath);
+  } catch {
+    // Ignore if alternate file doesn't exist
+  }
+
+  // Also clean up from legacy public/uploads if existing
+  const legacyPath = path.join(process.cwd(), "public", "uploads", storedFileName);
+  const legacyAltPath = path.join(process.cwd(), "public", "uploads", `${baseFileName}${alternateExt}`);
+  try { await fs.unlink(legacyPath); } catch {}
+  try { await fs.unlink(legacyAltPath); } catch {}
+
+  // Write file to secure private storage
+  await fs.writeFile(fullFilePath, fileBuffer);
+
+  // Protected API route URL (authenticated & authorized only)
+  const protectedFilePath = `/api/files/${storedFileName}`;
+
+  // If previous status was CHANGES_REQUESTED_TIER2, per rule 2-ก: loop back to Tier 1 advisor
+  const nextStatus = "SUBMITTED_TIER1";
+
+  // Upsert submission (Single Submission Box Overwrite)
+  await prisma.submission.upsert({
+    where: {
+      groupId_taskId_weekNumber: {
+        groupId,
+        taskId,
+        weekNumber: safeWeek,
+      },
+    },
+    update: {
+      filePath: protectedFilePath,
+      fileName: file.name,
+      fileSize: file.size,
+      fileType: file.type || "application/octet-stream",
+      submittedById: user.id,
+      submittedAt: new Date(),
+      status: nextStatus,
+    },
+    create: {
+      groupId,
+      taskId,
+      weekNumber: safeWeek,
+      filePath: protectedFilePath,
+      fileName: file.name,
+      fileSize: file.size,
+      fileType: file.type || "application/octet-stream",
+      submittedById: user.id,
+      submittedAt: new Date(),
+      status: nextStatus,
+    },
+  });
+
+  // Notify advisor about new submission in Tier 1 queue
+  if (group.advisorId) {
+    await prisma.notification.create({
+      data: {
+        userId: group.advisorId,
+        title: `มีงานใหม่ส่งเข้าคิวตรวจ: ${group.projectCode || "กลุ่มโครงงาน"} (${task.title})`,
+        message: `${user.name} ได้กดส่งงาน "${task.title}${safeWeek > 0 ? ` (สัปดาห์ที่ ${safeWeek})` : ""}" เข้าคิวตรวจด่าน 1 ของท่าน`,
+        link: "/review/tier1",
+      },
+    });
+  }
+
+  revalidatePath("/", "layout");
+  return { success: true };
+}
+
+export async function unsubmitDeliverableAction(submissionId: string) {
+  const user = await getCurrentUser();
+  if (!user) return { error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" };
+
+  const txResult = await prisma.$transaction(async (tx) => {
+    const submission = await tx.submission.findUnique({
+      where: { id: submissionId },
+      include: {
+        group: {
+          include: { members: true },
+        },
+      },
+    });
+
+    if (!submission) return { error: "ไม่พบข้อมูลการส่งงาน" };
+
+    const isMember = submission.group.members.some(
+      (m) => m.userId === user.id && m.status === "ACCEPTED"
+    );
+    if (!isMember && user.role !== "ADMIN") {
+      return { error: "เฉพาะสมาชิกในกลุ่มเท่านั้นที่สามารถยกเลิกการส่งได้" };
+    }
+
+    // Allowed to unsubmit only if pending in review queue and not yet evaluated
+    if (submission.status !== "SUBMITTED_TIER1" && submission.status !== "SUBMITTED_TIER2") {
+      return { error: "สามารถยกเลิกการส่งได้เฉพาะงานที่อยู่ในคิวรอตรวจของอาจารย์เท่านั้น" };
+    }
+
+    // Revert status to DRAFT and drop from reviewer queues immediately
+    await tx.submission.update({
+      where: { id: submissionId },
+      data: {
+        status: "DRAFT",
+      },
+    });
+
+    return { success: true };
+  });
+
+  if (txResult.error) return txResult;
+
+  revalidatePath("/", "layout");
+  return { success: true };
+}
+
+export async function reviewSubmissionAction(params: {
+  submissionId: string;
+  action: "APPROVE" | "REQUEST_CHANGES";
+  comment?: string;
+}) {
+  const user = await getCurrentUser();
+  if (!user) return { error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" };
+
+  const { submissionId, action, comment } = params;
+
+  const trimmedComment = comment?.trim() || "";
+  const finalComment =
+    trimmedComment ||
+    (action === "APPROVE" ? "ผ่านการอนุมัติตามเกณฑ์มาตรฐาน" : "");
+
+  if (action === "REQUEST_CHANGES" && !trimmedComment) {
+    return { error: "กรุณาระบุข้อเสนอแนะหรือจุดที่ต้องปรับปรุงแก้ไขสำหรับนักศึกษา" };
+  }
+
+  // Atomic Review Transaction: prevents concurrent unsubmit or duplicate reviews
+  const txResult = await prisma.$transaction(async (tx) => {
+    const submission = await tx.submission.findUnique({
+      where: { id: submissionId },
+      include: {
+        group: {
+          include: { members: true },
+        },
+        task: true,
+      },
+    });
+
+    if (!submission) return { error: "ไม่พบงานที่ต้องการตรวจ" };
+
+    if (user.role === "ADMIN") {
+      return { error: "ผู้ดูแลระบบ (Admin) ไม่มีสิทธิ์ตรวจหรือจัดการชิ้นงานของนักศึกษา" };
+    }
+
+    // Determine reviewer tier & permission
+    let tier = 1;
+    if (submission.status === "SUBMITTED_TIER1") {
+      tier = 1;
+      const isAdvisor = submission.group.advisorId === user.id;
+      if (!isAdvisor) {
+        return { error: "เฉพาะอาจารย์ที่ปรึกษาประจำกลุ่มเท่านั้นที่มีสิทธิ์ตรวจด่าน 1" };
+      }
+    } else if (submission.status === "SUBMITTED_TIER2") {
+      tier = 2;
+      if (user.role !== "INSTRUCTOR") {
+        return { error: "เฉพาะอาจารย์ประจำวิชาเท่านั้นที่มีสิทธิ์ตรวจด่าน 2 (ด่านสุดท้าย)" };
+      }
+    } else {
+      return { error: "งานนี้ไม่ได้อยู่ในสถานะรอตรวจ (อาจถูกยกเลิกการส่งไปแล้ว)" };
+    }
+
+    // Calculate new status
+    let newStatus = submission.status;
+    if (tier === 1) {
+      if (action === "APPROVE") {
+        newStatus = "SUBMITTED_TIER2"; // Forward to Course Instructor
+      } else {
+        newStatus = "CHANGES_REQUESTED_TIER1"; // Return to student with notes
+      }
+    } else {
+      // tier === 2
+      if (action === "APPROVE") {
+        newStatus = "APPROVED"; // Final approval, unlocks next chapter!
+      } else {
+        newStatus = "CHANGES_REQUESTED_TIER2"; // Return to student, will loop back to Tier 1 on resubmit
+      }
+    }
+
+    // Update submission status atomically
+    await tx.submission.update({
+      where: { id: submissionId },
+      data: { status: newStatus },
+    });
+
+    // Record Sticky Feedback
+    await tx.feedback.create({
+      data: {
+        submissionId,
+        reviewerId: user.id,
+        reviewerTier: tier,
+        action,
+        comment: finalComment,
+      },
+    });
+
+    return { success: true, submission, tier, newStatus };
+  });
+
+  if (txResult.error || !txResult.submission) {
+    return { error: txResult.error || "เกิดข้อผิดพลาดในการตรวจงาน" };
+  }
+
+  const { submission, tier } = txResult;
+
+  // Send notifications to group members
+  const taskTitle = submission.task?.title || "ชิ้นงาน";
+  const projectCode = submission.group?.projectCode || "";
+
+  let notifTitle = "";
+  let notifMsg = "";
+
+  if (tier === 1) {
+    if (action === "APPROVE") {
+      notifTitle = `ด่าน 1 อนุมัติผ่าน: ${taskTitle}`;
+      notifMsg = `อาจารย์ที่ปรึกษา (${user.name}) อนุมัติผ่านแล้ว งานถูกส่งต่อไปเข้าคิวด่าน 2 (อาจารย์ประจำวิชา)`;
+    } else {
+      notifTitle = `ด่าน 1 สั่งให้แก้ไข: ${taskTitle} ⚠️`;
+      notifMsg = `อาจารย์ที่ปรึกษา (${user.name}) สั่งให้แก้ไขงาน: "${finalComment.slice(0, 80)}"`;
+    }
+  } else {
+    if (action === "APPROVE") {
+      notifTitle = `ผ่านสมบูรณ์: ${taskTitle} 🎉`;
+      notifMsg = `อาจารย์ประจำวิชา (${user.name}) อนุมัติผ่านสมบูรณ์แล้ว ปลดล็อกขั้นตอนถัดไปเรียบร้อย`;
+    } else {
+      notifTitle = `ด่าน 2 สั่งให้แก้ไข: ${taskTitle} ⚠️`;
+      notifMsg = `อาจารย์ประจำวิชา (${user.name}) สั่งให้แก้ไขงาน: "${finalComment.slice(0, 80)}" (เมื่อส่งใหม่จะวนกลับไปตรวจด่าน 1)`;
+    }
+  }
+
+  // Create notifications for group members
+  if (submission.group?.members?.length > 0) {
+    await prisma.notification.createMany({
+      data: submission.group.members.map((m: any) => ({
+        userId: m.userId,
+        title: notifTitle,
+        message: notifMsg,
+        link: submission.weekNumber > 0 ? "/tk2" : `/chapters/${submission.task?.code}`,
+      })),
+    });
+  }
+
+  // If Tier 1 approved, notify Course Instructors that a new item entered Tier 2 queue
+  if (tier === 1 && action === "APPROVE") {
+    const instructors = await prisma.user.findMany({
+      where: { role: "INSTRUCTOR" },
+      select: { id: true },
+    });
+    if (instructors.length > 0) {
+      await prisma.notification.createMany({
+        data: instructors.map((ins) => ({
+          userId: ins.id,
+          title: `มีงานใหม่ส่งเข้าคิวตรวจด่าน 2: ${projectCode} (${taskTitle})`,
+          message: `กลุ่ม ${projectCode} ได้ผ่านการอนุมัติด่าน 1 โดย ${user.name} เรียบร้อยแล้วและรอท่านอนุมัติด่านสุดท้าย`,
+          link: "/review/tier2",
+        })),
+      });
+    }
+  }
+
+  revalidatePath("/", "layout");
+  return { success: true };
+}
+
+export async function undoAdvisorApprovalAction(submissionId: string) {
+  const user = await getCurrentUser();
+  if (!user) return { error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" };
+
+  const txResult = await prisma.$transaction(async (tx) => {
+    const submission = await tx.submission.findUnique({
+      where: { id: submissionId },
+      include: {
+        group: { include: { members: true } },
+        task: true,
+      },
+    });
+
+    if (!submission) return { error: "ไม่พบงานที่ต้องการถอนผลการอนุมัติ" };
+
+    const isAdvisor = submission.group.advisorId === user.id;
+    if (!isAdvisor && user.role !== "ADMIN") {
+      return { error: "เฉพาะอาจารย์ที่ปรึกษาประจำกลุ่มเท่านั้นที่มีสิทธิ์ถอนผลการอนุมัติด่าน 1" };
+    }
+
+    // Can only undo if it's currently waiting at Tier 2 (not yet reviewed by course instructor)
+    if (submission.status !== "SUBMITTED_TIER2") {
+      return {
+        error: "ไม่สามารถถอนการอนุมัติได้ เนื่องจากงานนี้ไม่ได้อยู่ในคิวรอตรวจด่าน 2 หรือผ่านการตรวจไปแล้ว",
+      };
+    }
+
+    // Revert status back to SUBMITTED_TIER1 atomically
+    await tx.submission.update({
+      where: { id: submissionId },
+      data: { status: "SUBMITTED_TIER1" },
+    });
+
+    // Record an audit note feedback
+    await tx.feedback.create({
+      data: {
+        submissionId,
+        reviewerId: user.id,
+        reviewerTier: 1,
+        action: "UNDO_APPROVAL",
+        comment: "อาจารย์ที่ปรึกษาได้ทำการถอนผลการอนุมัติ (ดึงงานกลับมาตรวจทบทวนใหม่ที่ด่าน 1)",
+      },
+    });
+
+    return { success: true, submission };
+  });
+
+  if (txResult.error || !txResult.submission) {
+    return { error: txResult.error || "เกิดข้อผิดพลาดในการถอนผลการอนุมัติ" };
+  }
+
+  const { submission } = txResult;
+
+  // Notify group members that work was pulled back to Tier 1 for re-review
+  if (submission?.group?.members?.length) {
+    const taskTitle = submission.task?.title || "เอกสารโครงงาน";
+    await prisma.notification.createMany({
+      data: submission.group.members.map((m: any) => ({
+        userId: m.userId,
+        title: `อาจารย์ที่ปรึกษาดึงงานกลับมาตรวจใหม่: ${taskTitle}`,
+        message: `อาจารย์ที่ปรึกษา (${user.name}) ได้ทำการถอนผลการอนุมัติเพื่อดึงงานกลับมาตรวจทบทวนใหม่อีกครั้งที่ด่าน 1`,
+        link: submission.weekNumber > 0 ? "/tk2" : `/chapters/${submission.task?.code}`,
+      })),
+    });
+  }
+
+  revalidatePath("/", "layout");
+  return { success: true };
+}

@@ -1,0 +1,229 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = "file:./dev.db"
+}
+
+model User {
+  id                  String         @id @default(cuid())
+  username            String         @unique
+  password            String         @default("123456")
+  name                String
+  role                String         // "STUDENT", "ADVISOR", "INSTRUCTOR", "ADMIN"
+  email               String?
+  department          String?        @default("วิทยาการคอมพิวเตอร์และเทคโนโลยีสารสนเทศ")
+  studentCode         String?        @unique
+  expertise           String?        // ความเชี่ยวชาญของอาจารย์
+  bio                 String?        // คำอธิบายโปรไฟล์/ผลงาน/หัวข้อที่รับ
+  
+  groupMemberships    GroupMember[]
+  advisedGroups       ProjectGroup[] @relation("GroupAdvisor")
+  submissionsCreated  Submission[]   @relation("SubmittedByUser")
+  feedbacks           Feedback[]     @relation("ReviewerFeedbacks")
+  announcements       Announcement[]
+  notifications       Notification[]
+  
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+
+  @@index([role])
+}
+
+model ProjectGroup {
+  id                  String         @id @default(cuid())
+  projectCode         String?        @unique
+  titleTh             String
+  titleEn             String?
+  status              String         @default("FORMING") 
+  // FORMING, PENDING_ADVISOR, ADVISOR_ACCEPTED, TOPIC_DEFENSE_REQUESTED, TOPIC_DEFENSE_SCHEDULED, TOPIC_DEFENSE_PASSED, FINAL_DEFENSE_REQUESTED, FINAL_DEFENSE_PASSED
+  isLocked            Boolean        @default(false)
+
+  advisorId           String?
+  advisor             User?          @relation("GroupAdvisor", fields: [advisorId], references: [id], onDelete: SetNull)
+
+  members             GroupMember[]
+  topicDefense        TopicDefense?
+  submissions         Submission[]
+
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+
+  @@index([advisorId, isLocked])
+  @@index([status])
+}
+
+model GroupMember {
+  id                  String         @id @default(cuid())
+  groupId             String
+  group               ProjectGroup   @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  userId              String
+  user                User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  roleInGroup         String         @default("MEMBER") // "LEADER", "MEMBER"
+  status              String         @default("ACCEPTED") // "PENDING", "ACCEPTED", "REJECTED"
+  joinedAt            DateTime       @default(now())
+
+  @@unique([groupId, userId])
+  @@index([userId, status])
+}
+
+model TopicDefense {
+  id                  String         @id @default(cuid())
+  groupId             String         @unique
+  group               ProjectGroup   @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  status              String         @default("REQUESTED") // "REQUESTED", "SCHEDULED", "PASSED", "FAILED", "REVISION_REQUIRED"
+  scheduledDate       DateTime?
+  room                String?
+  examNote            String?
+  examinedAt          DateTime?
+
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+
+  @@index([status])
+  @@index([scheduledDate])
+}
+
+model TaskCategory {
+  id                  String            @id @default(cuid())
+  title               String
+  code                String            @unique
+  sequence            Int               @default(1)
+  tasks               DeliverableTask[]
+
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+}
+
+model DeliverableTask {
+  id                      String            @id @default(cuid())
+  categoryId              String?
+  category                TaskCategory?     @relation(fields: [categoryId], references: [id])
+  title                   String
+  code                    String            @unique
+  description             String?
+  sequence                Int               @default(1)
+  isSequentialPrerequisite Boolean          @default(false)
+  prerequisiteTaskId      String?
+  prerequisiteTask        DeliverableTask?  @relation("Prerequisite", fields: [prerequisiteTaskId], references: [id])
+  dependentTasks          DeliverableTask[] @relation("Prerequisite")
+  requiresTopicDefense    Boolean           @default(true)
+  reviewTier              Int               @default(2)
+
+  submissions             Submission[]
+
+  createdAt               DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+}
+
+model WeeklyTk2Schedule {
+  id                  String         @id @default(cuid())
+  weekNumber          Int            @unique
+  title               String
+  startDate           DateTime
+  endDate             DateTime
+  submissions         Submission[]
+
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+}
+
+model Submission {
+  id                  String             @id @default(cuid())
+  groupId             String
+  group               ProjectGroup       @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  taskId              String
+  task                DeliverableTask    @relation(fields: [taskId], references: [id])
+  weekNumber          Int                @default(0) // 0 = general chapters, 1-18 = TK2
+  weeklyScheduleId    String?
+  weeklySchedule      WeeklyTk2Schedule? @relation(fields: [weeklyScheduleId], references: [id])
+
+  filePath            String?
+  fileName            String?
+  fileSize            Int?
+  fileType            String?
+
+  submittedById       String?
+  submittedBy         User?              @relation("SubmittedByUser", fields: [submittedById], references: [id], onDelete: SetNull)
+  submittedAt         DateTime?
+
+  status              String             @default("DRAFT")
+  // DRAFT, SUBMITTED_TIER1, CHANGES_REQUESTED_TIER1, SUBMITTED_TIER2, CHANGES_REQUESTED_TIER2, APPROVED, MISSED
+
+  feedbacks           Feedback[]
+
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+
+  @@unique([groupId, taskId, weekNumber])
+  @@index([status, submittedAt])
+  @@index([groupId, status])
+  @@index([submittedById])
+}
+
+model Feedback {
+  id                  String         @id @default(cuid())
+  submissionId        String
+  submission          Submission     @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  reviewerId          String
+  reviewer            User           @relation("ReviewerFeedbacks", fields: [reviewerId], references: [id])
+  reviewerTier        Int
+  action              String         // "APPROVE", "REQUEST_CHANGES", "UNDO_APPROVAL"
+  comment             String
+  createdAt           DateTime       @default(now())
+
+  @@index([submissionId])
+  @@index([reviewerId])
+}
+
+model Announcement {
+  id                  String         @id @default(cuid())
+  title               String
+  content             String
+  isPinned            Boolean        @default(false)
+  authorId            String
+  author              User           @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+
+  @@index([isPinned, createdAt])
+}
+
+model ExamSchedule {
+  id                  String         @id @default(cuid())
+  title               String
+  examType            String         // "TOPIC_DEFENSE", "FINAL_DEFENSE", "OTHER"
+  examDate            DateTime
+  location            String
+  description         String?
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+
+  @@index([examType, examDate])
+}
+
+model Notification {
+  id                  String         @id @default(cuid())
+  userId              String
+  user                User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title               String
+  message             String
+  link                String?
+  isRead              Boolean        @default(false)
+  createdAt           DateTime       @default(now())
+
+  @@index([userId, isRead, createdAt])
+}
+
+model SemesterConfig {
+  id                  String         @id @default("CURRENT")
+  academicYear        String         @default("2569")
+  semester            Int            @default(1)
+  startDate           DateTime
+  totalWeeks          Int            @default(18)
+
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+}
