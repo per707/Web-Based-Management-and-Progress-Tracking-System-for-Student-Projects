@@ -16,3 +16,4 @@ export const supabaseAdmin = createClient(supabaseUrl, supabaseServiceKey, {
 });
 
 export const SUBMISSIONS_BUCKET = "submissions";
+

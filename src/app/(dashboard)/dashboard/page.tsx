@@ -97,23 +97,22 @@ export default async function DashboardPage() {
                 รหัสโครงงาน: {group.projectCode || "รออนุมัติ"}
               </span>
               <span
-                className={`px-3 py-1 rounded-full text-xs font-bold ${
-                  group.topicDefense?.status === "PASSED"
+                className={`px-3 py-1 rounded-full text-xs font-bold ${group.topicDefense?.status === "PASSED"
                     ? "bg-emerald-400 text-slate-950"
                     : group.topicDefense?.status === "REVISION_REQUIRED"
-                    ? "bg-rose-400 text-slate-950"
-                    : group.advisorId && group.isLocked
-                    ? "bg-amber-400 text-slate-950"
-                    : "bg-white/20 text-white"
-                }`}
+                      ? "bg-rose-400 text-slate-950"
+                      : group.advisorId && group.isLocked
+                        ? "bg-amber-400 text-slate-950"
+                        : "bg-white/20 text-white"
+                  }`}
               >
                 {group.topicDefense?.status === "PASSED"
                   ? "✓ ผ่านสอบหัวข้อแล้ว"
                   : group.topicDefense?.status === "REVISION_REQUIRED"
-                  ? "⚠️ ผลสอบ: ให้สอบแก้ตัว"
-                  : group.advisorId && group.isLocked
-                  ? "⏰ พร้อมสอบหัวข้อ (ดูวันสอบที่บอร์ด)"
-                  : "รอจับกลุ่ม/ที่ปรึกษา"}
+                    ? "⚠️ ผลสอบ: ให้สอบแก้ตัว"
+                    : group.advisorId && group.isLocked
+                      ? "⏰ พร้อมสอบหัวข้อ (ดูวันสอบที่บอร์ด)"
+                      : "รอจับกลุ่ม/ที่ปรึกษา"}
               </span>
             </div>
             <h2 className="text-xl md:text-2xl font-black tracking-tight leading-snug mb-1">
@@ -151,12 +150,12 @@ export default async function DashboardPage() {
               {isDefensePassed && approvedChaptersCount === 5
                 ? "พร้อมสอบจบโครงงาน 🎉"
                 : isDefensePassed
-                ? `ผ่านแล้ว ${approvedChaptersCount}/5 บท`
-                : hasAdvisorLocked
-                ? "อยู่ในช่วงสอบหัวข้อ"
-                : isPendingAdvisor
-                ? "รออาจารย์ตอบรับที่ปรึกษา ⏰"
-                : "อยู่ระหว่างจัดกลุ่มและเลือกที่ปรึกษา"}
+                  ? `ผ่านแล้ว ${approvedChaptersCount}/5 บท`
+                  : hasAdvisorLocked
+                    ? "อยู่ในช่วงสอบหัวข้อ"
+                    : isPendingAdvisor
+                      ? "รออาจารย์ตอบรับที่ปรึกษา ⏰"
+                      : "อยู่ระหว่างจัดกลุ่มและเลือกที่ปรึกษา"}
             </span>
           </div>
 
@@ -169,27 +168,23 @@ export default async function DashboardPage() {
               {/* Active / Completed Colored Segments */}
               {/* Segment 1 -> 2 */}
               <div
-                className={`absolute top-4 left-[10%] w-[20%] h-0.5 transition-all duration-500 -z-0 ${
-                  hasAdvisorLocked ? "bg-emerald-500" : "bg-transparent"
-                }`}
+                className={`absolute top-4 left-[10%] w-[20%] h-0.5 transition-all duration-500 -z-0 ${hasAdvisorLocked ? "bg-emerald-500" : "bg-transparent"
+                  }`}
               />
               {/* Segment 2 -> 3 */}
               <div
-                className={`absolute top-4 left-[30%] w-[20%] h-0.5 transition-all duration-500 -z-0 ${
-                  isDefensePassed ? "bg-emerald-500" : "bg-transparent"
-                }`}
+                className={`absolute top-4 left-[30%] w-[20%] h-0.5 transition-all duration-500 -z-0 ${isDefensePassed ? "bg-emerald-500" : "bg-transparent"
+                  }`}
               />
               {/* Segment 3 -> 4 */}
               <div
-                className={`absolute top-4 left-[50%] w-[20%] h-0.5 transition-all duration-500 -z-0 ${
-                  approvedChaptersCount === 5 ? "bg-emerald-500" : "bg-transparent"
-                }`}
+                className={`absolute top-4 left-[50%] w-[20%] h-0.5 transition-all duration-500 -z-0 ${approvedChaptersCount === 5 ? "bg-emerald-500" : "bg-transparent"
+                  }`}
               />
               {/* Segment 4 -> 5 */}
               <div
-                className={`absolute top-4 left-[70%] w-[20%] h-0.5 transition-all duration-500 -z-0 ${
-                  isDefensePassed && approvedChaptersCount === 5 ? "bg-emerald-500" : "bg-transparent"
-                }`}
+                className={`absolute top-4 left-[70%] w-[20%] h-0.5 transition-all duration-500 -z-0 ${isDefensePassed && approvedChaptersCount === 5 ? "bg-emerald-500" : "bg-transparent"
+                  }`}
               />
 
               {/* Node 1: จัดกลุ่ม & ที่ปรึกษา */}
@@ -198,13 +193,12 @@ export default async function DashboardPage() {
                 className="flex-1 flex flex-col items-center text-center relative z-10 px-1 group"
               >
                 <div
-                  className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs ring-4 ring-white shadow-xs transition-transform group-hover:scale-110 ${
-                    hasAdvisorLocked
+                  className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs ring-4 ring-white shadow-xs transition-transform group-hover:scale-110 ${hasAdvisorLocked
                       ? "bg-emerald-500 text-white"
                       : isPendingAdvisor
-                      ? "bg-amber-500 text-white ring-amber-100 animate-pulse"
-                      : "bg-indigo-600 text-white ring-indigo-100"
-                  }`}
+                        ? "bg-amber-500 text-white ring-amber-100 animate-pulse"
+                        : "bg-indigo-600 text-white ring-indigo-100"
+                    }`}
                 >
                   {hasAdvisorLocked ? (
                     <Check className="w-4 h-4 stroke-[3]" />
@@ -219,19 +213,18 @@ export default async function DashboardPage() {
                   จัดกลุ่ม & ที่ปรึกษา
                 </strong>
                 <span
-                  className={`text-[10px] font-semibold px-2 py-0.5 rounded-full mt-1.5 ${
-                    hasAdvisorLocked
+                  className={`text-[10px] font-semibold px-2 py-0.5 rounded-full mt-1.5 ${hasAdvisorLocked
                       ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
                       : isPendingAdvisor
-                      ? "bg-amber-50 text-amber-700 border border-amber-200"
-                      : "bg-blue-50 text-blue-700 border border-blue-200"
-                  }`}
+                        ? "bg-amber-50 text-amber-700 border border-amber-200"
+                        : "bg-blue-50 text-blue-700 border border-blue-200"
+                    }`}
                 >
                   {hasAdvisorLocked
                     ? "มีที่ปรึกษาแล้ว ✓"
                     : isPendingAdvisor
-                    ? "รออาจารย์ตอบรับ ⏰"
-                    : "กำลังจัดกลุ่ม"}
+                      ? "รออาจารย์ตอบรับ ⏰"
+                      : "กำลังจัดกลุ่ม"}
                 </span>
                 <span className="text-[10px] font-medium text-indigo-600 mt-1 hover:underline">
                   จัดการกลุ่ม →
@@ -241,20 +234,18 @@ export default async function DashboardPage() {
               {/* Node 2: สอบนำเสนอหัวข้อ */}
               <Link
                 href="/defense"
-                className={`flex-1 flex flex-col items-center text-center relative z-10 px-1 group ${
-                  !hasAdvisorLocked ? "pointer-events-none opacity-60" : ""
-                }`}
+                className={`flex-1 flex flex-col items-center text-center relative z-10 px-1 group ${!hasAdvisorLocked ? "pointer-events-none opacity-60" : ""
+                  }`}
               >
                 <div
-                  className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs ring-4 ring-white shadow-xs transition-transform group-hover:scale-110 ${
-                    isDefensePassed
+                  className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs ring-4 ring-white shadow-xs transition-transform group-hover:scale-110 ${isDefensePassed
                       ? "bg-emerald-500 text-white"
                       : group.topicDefense?.status === "REVISION_REQUIRED"
-                      ? "bg-rose-500 text-white ring-rose-100"
-                      : hasAdvisorLocked
-                      ? "bg-amber-500 text-white ring-amber-100 animate-pulse"
-                      : "bg-white border-2 border-slate-300 text-slate-400"
-                  }`}
+                        ? "bg-rose-500 text-white ring-rose-100"
+                        : hasAdvisorLocked
+                          ? "bg-amber-500 text-white ring-amber-100 animate-pulse"
+                          : "bg-white border-2 border-slate-300 text-slate-400"
+                    }`}
                 >
                   {isDefensePassed ? (
                     <Check className="w-4 h-4 stroke-[3]" />
@@ -271,23 +262,22 @@ export default async function DashboardPage() {
                   สอบนำเสนอหัวข้อ
                 </strong>
                 <span
-                  className={`text-[10px] font-semibold px-2 py-0.5 rounded-full mt-1.5 ${
-                    isDefensePassed
+                  className={`text-[10px] font-semibold px-2 py-0.5 rounded-full mt-1.5 ${isDefensePassed
                       ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
                       : group.topicDefense?.status === "REVISION_REQUIRED"
-                      ? "bg-rose-50 text-rose-700 border border-rose-200"
-                      : hasAdvisorLocked
-                      ? "bg-amber-50 text-amber-700 border border-amber-200"
-                      : "bg-slate-100 text-slate-500 border border-slate-200"
-                  }`}
+                        ? "bg-rose-50 text-rose-700 border border-rose-200"
+                        : hasAdvisorLocked
+                          ? "bg-amber-50 text-amber-700 border border-amber-200"
+                          : "bg-slate-100 text-slate-500 border border-slate-200"
+                    }`}
                 >
                   {isDefensePassed
                     ? "ผ่านสมบูรณ์ ✓"
                     : group.topicDefense?.status === "REVISION_REQUIRED"
-                    ? "ต้องสอบแก้ตัว ⚠️"
-                    : hasAdvisorLocked
-                    ? "รอเข้าสอบตามนัด"
-                    : "รอมีที่ปรึกษา"}
+                      ? "ต้องสอบแก้ตัว ⚠️"
+                      : hasAdvisorLocked
+                        ? "รอเข้าสอบตามนัด"
+                        : "รอมีที่ปรึกษา"}
                 </span>
                 <span className="text-[10px] font-medium text-indigo-600 mt-1 hover:underline">
                   {isDefensePassed ? "ดูผลสอบ →" : "ดูวันสอบ →"}
@@ -297,20 +287,18 @@ export default async function DashboardPage() {
               {/* Node 3: รายงานบทที่ 1–5 */}
               <Link
                 href={`/chapters/${chapters[0]?.code || "CH1"}`}
-                className={`flex-1 flex flex-col items-center text-center relative z-10 px-1 group ${
-                  !isDefensePassed ? "pointer-events-none opacity-60" : ""
-                }`}
+                className={`flex-1 flex flex-col items-center text-center relative z-10 px-1 group ${!isDefensePassed ? "pointer-events-none opacity-60" : ""
+                  }`}
               >
                 <div
-                  className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs ring-4 ring-white shadow-xs transition-transform group-hover:scale-110 ${
-                    approvedChaptersCount === 5
+                  className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs ring-4 ring-white shadow-xs transition-transform group-hover:scale-110 ${approvedChaptersCount === 5
                       ? "bg-emerald-500 text-white"
                       : approvedChaptersCount > 0
-                      ? "bg-blue-600 text-white ring-blue-100"
-                      : isDefensePassed
-                      ? "bg-indigo-600 text-white ring-indigo-100 animate-pulse"
-                      : "bg-white border-2 border-slate-300 text-slate-400"
-                  }`}
+                        ? "bg-blue-600 text-white ring-blue-100"
+                        : isDefensePassed
+                          ? "bg-indigo-600 text-white ring-indigo-100 animate-pulse"
+                          : "bg-white border-2 border-slate-300 text-slate-400"
+                    }`}
                 >
                   {approvedChaptersCount === 5 ? (
                     <Check className="w-4 h-4 stroke-[3]" />
@@ -325,15 +313,14 @@ export default async function DashboardPage() {
                   รายงานบทที่ 1–5
                 </strong>
                 <span
-                  className={`text-[10px] font-semibold px-2 py-0.5 rounded-full mt-1.5 ${
-                    approvedChaptersCount === 5
+                  className={`text-[10px] font-semibold px-2 py-0.5 rounded-full mt-1.5 ${approvedChaptersCount === 5
                       ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
                       : approvedChaptersCount > 0
-                      ? "bg-blue-50 text-blue-700 border border-blue-200"
-                      : isDefensePassed
-                      ? "bg-indigo-50 text-indigo-700 border border-indigo-200"
-                      : "bg-slate-100 text-slate-500 border border-slate-200"
-                  }`}
+                        ? "bg-blue-50 text-blue-700 border border-blue-200"
+                        : isDefensePassed
+                          ? "bg-indigo-50 text-indigo-700 border border-indigo-200"
+                          : "bg-slate-100 text-slate-500 border border-slate-200"
+                    }`}
                 >
                   {isDefensePassed ? `ผ่านแล้ว ${approvedChaptersCount}/5 บท` : "ล็อก (รอสอบหัวข้อ)"}
                 </span>
@@ -345,18 +332,16 @@ export default async function DashboardPage() {
               {/* Node 4: ทค.2 (18 สัปดาห์) */}
               <Link
                 href="/tk2"
-                className={`flex-1 flex flex-col items-center text-center relative z-10 px-1 group ${
-                  !isDefensePassed ? "pointer-events-none opacity-60" : ""
-                }`}
+                className={`flex-1 flex flex-col items-center text-center relative z-10 px-1 group ${!isDefensePassed ? "pointer-events-none opacity-60" : ""
+                  }`}
               >
                 <div
-                  className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs ring-4 ring-white shadow-xs transition-transform group-hover:scale-110 ${
-                    !isDefensePassed
+                  className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs ring-4 ring-white shadow-xs transition-transform group-hover:scale-110 ${!isDefensePassed
                       ? "bg-white border-2 border-slate-300 text-slate-400"
                       : tk2SubmissionsCount >= 18
-                      ? "bg-emerald-500 text-white"
-                      : "bg-indigo-600 text-white ring-indigo-100"
-                  }`}
+                        ? "bg-emerald-500 text-white"
+                        : "bg-indigo-600 text-white ring-indigo-100"
+                    }`}
                 >
                   {!isDefensePassed ? (
                     <Lock className="w-3.5 h-3.5 text-slate-400" />
@@ -371,11 +356,10 @@ export default async function DashboardPage() {
                   ทค.2 (18 สัปดาห์)
                 </strong>
                 <span
-                  className={`text-[10px] font-semibold px-2 py-0.5 rounded-full mt-1.5 ${
-                    isDefensePassed
+                  className={`text-[10px] font-semibold px-2 py-0.5 rounded-full mt-1.5 ${isDefensePassed
                       ? "bg-indigo-50 text-indigo-700 border border-indigo-200"
                       : "bg-slate-100 text-slate-500 border border-slate-200"
-                  }`}
+                    }`}
                 >
                   {isDefensePassed ? `ผ่านแล้ว ${tk2SubmissionsCount} สัปดาห์` : "ล็อก (รอสอบหัวข้อ)"}
                 </span>
@@ -430,13 +414,12 @@ export default async function DashboardPage() {
                 <Link
                   key={ch.id}
                   href={`/chapters/${ch.code}`}
-                  className={`min-w-[170px] sm:min-w-[190px] md:min-w-0 snap-start shrink-0 flex-1 p-4 rounded-xl border flex flex-col justify-between transition-all hover:shadow-md ${
-                    isLocked
+                  className={`min-w-[170px] sm:min-w-[190px] md:min-w-0 snap-start shrink-0 flex-1 p-4 rounded-xl border flex flex-col justify-between transition-all hover:shadow-md ${isLocked
                       ? "bg-slate-50/70 border-slate-200 opacity-80"
                       : isApproved
-                      ? "bg-emerald-50/40 border-emerald-200"
-                      : "bg-white border-indigo-200 ring-1 ring-indigo-50"
-                  }`}
+                        ? "bg-emerald-50/40 border-emerald-200"
+                        : "bg-white border-indigo-200 ring-1 ring-indigo-50"
+                    }`}
                 >
                   <div>
                     <div className="flex items-center justify-between mb-2">

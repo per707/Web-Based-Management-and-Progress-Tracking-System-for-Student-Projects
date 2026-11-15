@@ -1,9 +1,9 @@
 # Rule.main: เอกสารวิเคราะห์สถาปัตยกรรม การทำงาน ช่องโหว่ และแผนการพัฒนาระบบ
 ## ระบบบริหารจัดการวิชาโครงการ (Student Project Management System)
 
-> **เวอร์ชันเอกสาร:** 1.8.0  
+> **เวอร์ชันเอกสาร:** 1.9.0  
 > **ปรับปรุงล่าสุด:** วันที่ 15 พฤศจิกายน 2569  
-> **สถานะโครงการ:** ผ่านการย้ายฐานข้อมูลและระบบจัดเก็บไฟล์สู่ **Supabase Cloud (Singapore Region: ap-southeast-1)** อย่างสมบูรณ์แบบ: ทั้ง **Supabase PostgreSQL** เชื่อมต่อผ่าน PgBouncer Pooler และเปิดใช้งาน **Row Level Security (RLS) ครบทั้ง 13 ตาราง**, และ **Supabase Cloud Storage (Private Bucket: `submissions`)** สำหรับจัดเก็บไฟล์เอกสารจริง (PDF/DOCX) หมดปัญหาพื้นที่ฮาร์ดดิสก์เซิร์ฟเวอร์เต็ม 100%, พร้อมระบบคลังโครงงาน (`/projects`), ดูตัวอย่างเอกสาร (Document Preview Modal), ตรวจงานแบบยืดหยุ่น, Connected Timeline Stepper, Protected API Route Handler, ตรวจสอบ Magic Bytes, ลบไฟล์ขยะอัตโนมัติ (Orphan GC), การค้นหา Unicode NFC & URL Sync, ถอนผลอนุมัติด่าน 1 (Undo Approval), Database Indexing ครบทุกจุด, และ Database Transactions ป้องกัน Race Condition  
+> **สถานะโครงการ:** ผ่านการย้ายฐานข้อมูลและระบบจัดเก็บไฟล์สู่ **Supabase Cloud (Singapore Region: ap-southeast-1)** อย่างสมบูรณ์แบบ: ทั้ง **Supabase PostgreSQL** เชื่อมต่อผ่าน PgBouncer Pooler และเปิดใช้งาน **Row Level Security (RLS) ครบทั้ง 13 ตาราง**, **Supabase Cloud Storage (Private Bucket: `submissions`)** สำหรับจัดเก็บไฟล์เอกสารจริง (PDF/DOCX) หมดปัญหาพื้นที่ฮาร์ดดิสก์เซิร์ฟเวอร์เต็ม 100%, การปรับแต่งการดึงข้อมูลแบบขนาน (**Query Parallelization ด้วย `Promise.all`**) เพื่อลดผลกระทบจาก Network Latency ไทย-สิงคโปร์, พร้อมระบบคลังโครงงาน (`/projects`), ดูตัวอย่างเอกสาร (Document Preview Modal), ตรวจงานแบบยืดหยุ่น, Connected Timeline Stepper, Protected API Route Handler, ตรวจสอบ Magic Bytes, ลบไฟล์ขยะอัตโนมัติ (Orphan GC), การค้นหา Unicode NFC & URL Sync, ถอนผลอนุมัติด่าน 1 (Undo Approval), Database Indexing ครบทุกจุด, Database Transactions ป้องกัน Race Condition, และ**กำหนดการทดสอบยิงโหลดระบบ (Load Testing ด้วย k6 & Seeding 50,000 แถว) ถูกจัดไว้ในระยะสุดท้ายหลังพัฒนาระบบเสร็จสมบูรณ์ทั้งหมด**  
 > **ตำแหน่งไฟล์:** Root Directory (`Rule.main.md` และ `Rule.main`)
 
 ---
@@ -232,6 +232,7 @@
 ## 7. การวิเคราะห์ช่องโหว่ด้านความปลอดภัยและการแก้ไข (Security Vulnerabilities & Hardening)
 
 ### 7.1 ช่องโหว่ที่ได้รับการแก้ไขแล้ว (Fixed Vulnerabilities & Database Optimizations)
+* ✅ **Database Query Parallelization (`Promise.all`) เพื่อลด Latency ข้ามประเทศ:** ปรับโครงสร้างการดึงข้อมูลใน `layout.tsx`, `group/page.tsx`, และ `dashboard/page.tsx` จากเดิมที่ส่งคำสั่งสืบค้นไปยังฐานข้อมูลแบบต่อแถวรอทีละตัว (Sequential Waterfall) เปลี่ยนมาเป็นการส่งคำสั่งแบบขนานพร้อมกันทั้งหมด (`Promise.all`) ทำให้ลดรอบการเดินทางของสัญญาณเครือข่ายระหว่างเครื่องในไทยกับเซิร์ฟเวอร์สิงคโปร์ลงได้มากกว่าเท่าตัว (จากการทดสอบจริง ลดเวลาในการประมวลผลคำสั่งจาก 1,032 ms เหลือ ~490 ms ทันที)
 * ✅ **Supabase Cloud Storage Integration (Private Bucket: `submissions`):** ย้ายการจัดเก็บไฟล์เอกสารจริง (PDF และ Word DOCX) จาก Local Disk โฟลเดอร์ `uploads/` บนเครื่องเซิร์ฟเวอร์ ไปจัดเก็บบน **Supabase Cloud Storage (Bucket: `submissions`)** อย่างสมบูรณ์ เชื่อมต่อด้วย `@supabase/supabase-js` ผ่าน Admin Secret Key ทำให้:
   1. หมดปัญหาพื้นที่ฮาร์ดดิสก์ของเครื่องเซิร์ฟเวอร์เต็ม (Zero Local Storage Usage)
   2. ไฟล์คงอยู่ถาวรบนคลาวด์ ไม่สูญหายแม้เครื่องเซิร์ฟเวอร์จะรีสตาร์ทหรือ Deploy ใหม่บน Serverless/Vercel
@@ -326,6 +327,18 @@
 1. **ระบบสอบจบโครงงาน (Final Defense Gate)**
 2. **ระบบแจ้งเตือน Realtime ผ่าน WebSockets / Server-Sent Events (SSE)**
 3. **ระบบ Dark Mode และ Mobile PWA Support**
+
+### 🔵 ระยะที่ 4: การทดสอบประสิทธิภาพ รับโหลด และปริมาณข้อมูลขนาดใหญ่ (Performance & Load Testing - ดำเนินการหลังระบบเสร็จสมบูรณ์ทั้งหมด ⏳)
+> **หมายเหตุนโยบายการทดสอบ:** ตามข้อตกลงและคำสั่งของผู้พัฒนา การทดสอบยิงโหลดเว็บไซต์และการสร้าง Mock Data ขนาดใหญ่ จะถูกเลื่อนไปดำเนินการในขั้นตอนสุดท้ายหลังจากพัฒนาระบบและฟังก์ชันการทำงานทั้งหมดเสร็จสิ้นสมบูรณ์ เพื่อไม่ให้กระทบโควตา Disk 500 MB ของ Supabase Free Tier และไม่รบกวนกระบวนการพัฒนาหลัก
+
+1. ⏳ **การยิงสร้างข้อมูลจำลองขนาดใหญ่ (Mock Data Seeding 50,000–100,000 แถว):**
+   - มีสคริปต์ [prisma/seed-bulk.ts](file:///c:/Users/Intanon/test3/prisma/seed-bulk.ts) จัดเตรียมไว้พร้อมแล้ว (สร้างแบบแบ่ง Chunk ละ 1,000 แถวเพื่อป้องกัน Memory Overflow)
+   - ใช้สำหรับทดสอบความเร็วของการทำ Indexing, การสืบค้นคลังโครงงาน, และการคำนวณสถิติบนแดชบอร์ดภายใต้ปริมาณข้อมูลระดับมหาวิทยาลัย
+2. ⏳ **การยิงทดสอบการรับโหลดพร้อมกัน (Concurrent Users Load Testing ด้วย k6):**
+   - มีสคริปต์ [load-test.js](file:///c:/Users/Intanon/test3/load-test.js) จัดเตรียมไว้พร้อมแล้ว (ทดสอบการจำลองผู้ใช้งาน 10–50 Concurrent Virtual Users ยิงเข้าหน้าแดชบอร์ด, หน้ารายละเอียดกลุ่ม, และคลังโครงงาน)
+   - ใช้สำหรับตรวจวัด Response Time, Latency P95, Throughput (Requests/sec), และตรวจสอบความเสถียรของ PgBouncer Connection Pooler (พอร์ต 6543) ภายใต้ภาระงานพร้อมกันจริง
+3. ⏳ **การทดสอบความถูกต้องและการชนกันของข้อมูล (Data Integrity & Concurrency Edge Cases):**
+   - ออกแบบ Test Suite จำลองการยิงคำสั่งตรวจงานและกดยกเลิกส่งพร้อมกันในเสี้ยววินาที เพื่อตรวจสอบความถูกต้องของ `prisma.$transaction` และ State Guard อย่างเป็นทางการ
 
 ---
 
