@@ -13,10 +13,23 @@ export default async function Tier1ReviewPage() {
       status: "SUBMITTED_TIER1",
       ...(user.role === "ADVISOR" ? { group: { advisorId: user.id } } : {}),
     },
-    include: {
-      group: { include: { advisor: true } },
-      task: { include: { category: true } },
-      submittedBy: true,
+    select: {
+      id: true,
+      fileName: true,
+      filePath: true,
+      fileSize: true,
+      submittedAt: true,
+      weekNumber: true,
+      status: true,
+      group: {
+        select: {
+          projectCode: true,
+          titleTh: true,
+          advisor: { select: { name: true } },
+        },
+      },
+      task: { select: { title: true } },
+      submittedBy: { select: { name: true } },
     },
     orderBy: { submittedAt: "asc" },
   });
@@ -25,9 +38,9 @@ export default async function Tier1ReviewPage() {
     <ReviewQueueClientView
       submissions={submissions}
       currentTier={1}
-      tierTitle="คิวตรวจงานด่าน 1 (อาจารย์ที่ปรึกษา)"
-      tierSubtitle="หากอนุมัติ งานจะถูกส่งต่อไปเข้าคิวอาจารย์ประจำวิชา (ด่าน 2) / หากสั่งแก้ จะตีกลับไปที่นักศึกษาพร้อมโน้ต"
-      tierTag="ด่านที่ 1: การตรวจกลั่นกรองโดยอาจารย์ที่ปรึกษา"
+      tierTitle="การพิจารณาเอกสารโครงงาน (ระดับอาจารย์ที่ปรึกษา)"
+      tierSubtitle="หากเห็นชอบ เอกสารจะถูกส่งต่อให้อาจารย์ประจำวิชาพิจารณาอนุมัติ / หากมีข้อเสนอแนะให้ปรับปรุง จะส่งคืนให้นักศึกษาแก้ไข"
+      tierTag="ระดับที่ 1: การพิจารณากลั่นกรองโดยอาจารย์ที่ปรึกษา"
       themeColor="purple"
     />
   );

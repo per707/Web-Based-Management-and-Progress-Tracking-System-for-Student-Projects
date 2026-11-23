@@ -1,4 +1,5 @@
 import { getCurrentUser } from "@/lib/auth";
+import { isSuperAdmin } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { ReviewQueueClientView } from "@/components/ReviewQueueClientView";
 
@@ -6,15 +7,38 @@ export default async function Tier2ReviewPage() {
   const user = await getCurrentUser();
   if (!user) return null;
 
-  // Find submissions waiting for Tier 2 review (Course Instructor)
+  // Scope Tier 2 submissions to groups belonging to the instructor's own CourseTracks
   const submissions = await prisma.submission.findMany({
     where: {
       status: "SUBMITTED_TIER2",
+      ...(!isSuperAdmin(user)
+        ? {
+            group: {
+              track: {
+                instructorId: user.id,
+              },
+            },
+          }
+        : {}),
     },
-    include: {
-      group: { include: { advisor: true } },
-      task: { include: { category: true } },
-      submittedBy: true,
+    select: {
+      id: true,
+      fileName: true,
+      filePath: true,
+      fileSize: true,
+      submittedAt: true,
+      weekNumber: true,
+      status: true,
+      group: {
+        select: {
+          projectCode: true,
+          titleTh: true,
+          advisor: { select: { name: true } },
+          track: { select: { level: true, majorName: true } },
+        },
+      },
+      task: { select: { title: true } },
+      submittedBy: { select: { name: true } },
     },
     orderBy: { submittedAt: "asc" },
   });
@@ -23,9 +47,9 @@ export default async function Tier2ReviewPage() {
     <ReviewQueueClientView
       submissions={submissions}
       currentTier={2}
-      tierTitle="คิวตรวจงานด่าน 2 (อาจารย์ประจำวิชา - ด่านสุดท้าย)"
-      tierSubtitle="เมื่อท่านอนุมัติ สถานะจะเปลี่ยนเป็น 'ผ่านสมบูรณ์' และปลดล็อกงานขั้นถัดไปให้อัตโนมัติทันที"
-      tierTag="ด่านที่ 2: การตรวจด่านสุดท้ายโดยอาจารย์ประจำวิชา"
+      tierTitle="การพิจารณาอนุมัติเอกสารโครงงาน (ระดับอาจารย์ประจำวิชา)"
+      tierSubtitle="เมื่อท่านอนุมัติ สถานะจะเปลี่ยนเป็น 'อนุมัติสมบูรณ์' และปลดล็อกขั้นตอนถัดไปให้อัตโนมัติทันที"
+      tierTag="ระดับที่ 2: การพิจารณาอนุมัติขั้นสุดท้ายโดยอาจารย์ประจำวิชา"
       themeColor="blue"
     />
   );

@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { getCurrentUser } from "@/lib/auth";
+import { isDepartmentHeadUser, isSuperAdmin } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 
 export async function createAnnouncementAction(formData: FormData) {
@@ -27,13 +28,43 @@ export async function createAnnouncementAction(formData: FormData) {
     },
   });
 
-  // Broadcast notification to all students and advisors
-  const targetUsers = await prisma.user.findMany({
-    where: {
-      role: { in: ["STUDENT", "ADVISOR"] },
-    },
-    select: { id: true },
-  });
+  // Broadcast notification only to students in this instructor's track/major
+  const trackIds = (user.instructedTracks || []).map((t: { id: string }) => t.id);
+  const trackCodes = (user.instructedTracks || []).map((t: { code: string }) => t.code);
+
+  const targetUsers =
+    trackIds.length > 0 || trackCodes.length > 0
+      ? await prisma.user.findMany({
+          where: {
+            role: "STUDENT",
+            OR: [
+              ...(trackIds.length > 0
+                ? [
+                    {
+                      groupMemberships: {
+                        some: {
+                          status: "ACCEPTED",
+                          group: { trackId: { in: trackIds } },
+                        },
+                      },
+                    },
+                  ]
+                : []),
+              ...(trackCodes.length > 0
+                ? [
+                    {
+                      groupMemberships: {
+                        none: { status: "ACCEPTED" },
+                      },
+                      majorCode: { in: trackCodes },
+                    },
+                  ]
+                : []),
+            ],
+          },
+          select: { id: true },
+        })
+      : [];
 
   if (targetUsers.length > 0) {
     const preview = content.length > 90 ? content.slice(0, 87) + "..." : content;
@@ -53,8 +84,21 @@ export async function createAnnouncementAction(formData: FormData) {
 
 export async function deleteAnnouncementAction(id: string) {
   const user = await getCurrentUser();
-  if (!user || user.role !== "INSTRUCTOR") {
+  if (!user || (user.role !== "INSTRUCTOR" && !isSuperAdmin(user))) {
     return { error: "ไม่มีสิทธิ์ลบประกาศ" };
+  }
+
+  const announcement = await prisma.announcement.findUnique({
+    where: { id },
+    select: { id: true, authorId: true },
+  });
+
+  if (!announcement) {
+    return { error: "ไม่พบประกาศที่ต้องการลบ" };
+  }
+
+  if (announcement.authorId !== user.id && !isSuperAdmin(user)) {
+    return { error: "คุณสามารถลบได้เฉพาะประกาศของสาขาที่ตนเองเป็นผู้โพสต์เท่านั้น" };
   }
 
   await prisma.announcement.delete({
@@ -67,8 +111,13 @@ export async function deleteAnnouncementAction(id: string) {
 
 export async function createGeneralExamScheduleAction(formData: FormData) {
   const user = await getCurrentUser();
-  if (!user || user.role !== "INSTRUCTOR") {
-    return { error: "เฉพาะอาจารย์ประจำวิชาเท่านั้นที่มีสิทธิ์ประกาศกำหนดการสอบ" };
+  if (
+    !user ||
+    (user.role !== "INSTRUCTOR" && !isSuperAdmin(user) && !isDepartmentHeadUser(user))
+  ) {
+    return {
+      error: "เฉพาะอาจารย์ประจำวิชา หัวหน้าแผนก หรือผู้ดูแลระบบเท่านั้นที่มีสิทธิ์ประกาศกำหนดการสอบ",
+    };
   }
 
   const title = (formData.get("title") as string)?.trim();
@@ -91,10 +140,10 @@ export async function createGeneralExamScheduleAction(formData: FormData) {
     },
   });
 
-  // Broadcast notification for new exam schedule
+  // Broadcast notification for new exam schedule to students
   const targetUsersForExam = await prisma.user.findMany({
     where: {
-      role: { in: ["STUDENT", "ADVISOR"] },
+      role: "STUDENT",
     },
     select: { id: true },
   });
@@ -120,7 +169,10 @@ export async function createGeneralExamScheduleAction(formData: FormData) {
 
 export async function deleteGeneralExamScheduleAction(id: string) {
   const user = await getCurrentUser();
-  if (!user || user.role !== "INSTRUCTOR") {
+  if (
+    !user ||
+    (user.role !== "INSTRUCTOR" && !isSuperAdmin(user) && !isDepartmentHeadUser(user))
+  ) {
     return { error: "ไม่มีสิทธิ์ลบกำหนดการสอบ" };
   }
 

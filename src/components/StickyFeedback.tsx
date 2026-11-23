@@ -133,8 +133,8 @@ export function StickyFeedback({ feedbacks }: StickyFeedbackProps) {
 
                   <span className="text-[11px] px-2 py-0.5 rounded-md bg-white border border-slate-200 text-slate-700 font-medium">
                     {latestFeedback.reviewerTier === 1
-                      ? "ด่าน 1 (อาจารย์ที่ปรึกษา)"
-                      : "ด่าน 2 (อาจารย์ประจำวิชา)"}
+                      ? "อาจารย์ที่ปรึกษา (การพิจารณาขั้นต้น)"
+                      : "อาจารย์ประจำวิชา (การอนุมัติขั้นสุดท้าย)"}
                   </span>
                 </div>
               </div>
@@ -199,13 +199,13 @@ export function StickyFeedback({ feedbacks }: StickyFeedbackProps) {
                                   : "bg-rose-100 text-rose-800"
                               }`}
                             >
-                              {isApproved ? "✓ ผ่าน" : "✕ สั่งแก้"}
+                              {isApproved ? "✓ อนุมัติ" : "✕ ส่งกลับแก้ไข"}
                             </span>
                             <span className="font-semibold text-slate-800">
                               {item.reviewer?.name}
                             </span>
                             <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-50 border border-slate-100 text-slate-500">
-                              {item.reviewerTier === 1 ? "ด่าน 1 (ที่ปรึกษา)" : "ด่าน 2 (ประจำวิชา)"}
+                              {item.reviewerTier === 1 ? "อาจารย์ที่ปรึกษา" : "อาจารย์ประจำวิชา"}
                             </span>
                           </div>
 

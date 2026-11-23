@@ -1,12 +1,13 @@
 import { getCurrentUser } from "@/lib/auth";
+import { getProgramLevelLabel, getMajorLabel, isSuperAdmin } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { createStudentAction, deleteUserAction } from "@/actions/adminUserActions";
-import { Users, UserPlus, Trash2, ArrowLeft, Shield } from "lucide-react";
-import Link from "next/link";
+import { ServerActionForm } from "@/components/ServerActionForm";
+import { Users, UserPlus, Trash2 } from "lucide-react";
 
 export default async function AdminStudentsPage() {
   const user = await getCurrentUser();
-  if (!user || user.role !== "ADMIN") {
+  if (!user || !isSuperAdmin(user)) {
     return <div className="p-8 text-center text-slate-500">เฉพาะผู้ดูแลระบบ (Admin) เท่านั้น</div>;
   }
 
@@ -20,7 +21,7 @@ export default async function AdminStudentsPage() {
         },
       },
     },
-    orderBy: { studentCode: "asc" },
+    orderBy: [{ programLevel: "asc" }, { majorCode: "asc" }, { studentCode: "asc" }],
   });
 
   return (
@@ -33,10 +34,10 @@ export default async function AdminStudentsPage() {
           </span>
         </div>
         <h2 className="text-2xl font-black text-slate-800 tracking-tight mt-0.5">
-          จัดการรายชื่อนักศึกษา
+          จัดการรายชื่อนักศึกษา (ปวช. 18 สัปดาห์ & ปวส. 15 สัปดาห์ 4 สาขา)
         </h2>
         <p className="text-xs text-slate-500 mt-1">
-          ผู้ดูแลระบบมีหน้าที่จัดการรายชื่อนักศึกษาและอาจารย์ (ไม่มีสิทธิ์ตรวจหรือจัดการชิ้นงานโครงงาน)
+          กำหนดระดับชั้นและสาขางานของนักศึกษาเพื่อให้ระบบผูกหลักสูตรและอาจารย์ประจำวิชาอัตโนมัติ
         </p>
       </div>
 
@@ -48,27 +49,32 @@ export default async function AdminStudentsPage() {
             <span>เพิ่มนักศึกษาใหม่</span>
           </h3>
 
-          <form
-            action={async (fd) => {
-              "use server";
-              await createStudentAction(fd);
-            }}
+          <ServerActionForm
+            action={createStudentAction}
+            successMessage="เพิ่มข้อมูลนักศึกษาเรียบร้อยแล้ว"
+            resetOnSuccess
             className="space-y-3 text-xs"
           >
             <div>
-              <label className="block font-bold text-slate-700 mb-1">รหัสนักศึกษา *</label>
+              <label htmlFor="std-code" className="block font-bold text-slate-700 mb-1">
+                รหัสนักศึกษา (ใช้เป็น Username) *
+              </label>
               <input
+                id="std-code"
                 type="text"
                 name="studentCode"
                 required
-                placeholder="เช่น 65010006"
+                placeholder="เช่น 683010005"
                 className="w-full p-2.5 rounded-xl border border-slate-200"
               />
             </div>
 
             <div>
-              <label className="block font-bold text-slate-700 mb-1">ชื่อ-นามสกุล *</label>
+              <label htmlFor="std-name" className="block font-bold text-slate-700 mb-1">
+                ชื่อ-นามสกุล *
+              </label>
               <input
+                id="std-name"
                 type="text"
                 name="name"
                 required
@@ -78,21 +84,52 @@ export default async function AdminStudentsPage() {
             </div>
 
             <div>
-              <label className="block font-bold text-slate-700 mb-1">สาขาวิชา/ภาควิชา</label>
-              <input
-                type="text"
-                name="department"
-                defaultValue="วิทยาการคอมพิวเตอร์และเทคโนโลยีสารสนเทศ"
-                className="w-full p-2.5 rounded-xl border border-slate-200"
-              />
+              <label htmlFor="std-level" className="block font-bold text-slate-700 mb-1">
+                ระดับชั้น (ระยะเวลาหลักสูตร) *
+              </label>
+              <select
+                id="std-level"
+                name="programLevel"
+                defaultValue="PVS"
+                aria-label="ระดับชั้น"
+                className="w-full p-2.5 rounded-xl border border-slate-200 bg-white font-semibold"
+              >
+                <option value="PVC">ปวช. (18 สัปดาห์)</option>
+                <option value="PVS">ปวส. (15 สัปดาห์)</option>
+              </select>
             </div>
 
             <div>
-              <label className="block font-bold text-slate-700 mb-1">รหัสผ่านเริ่มต้น</label>
+              <label htmlFor="std-major" className="block font-bold text-slate-700 mb-1">
+                สาขางาน (สำหรับ ปวส. / ปวช.) *
+              </label>
+              <select
+                id="std-major"
+                name="majorCode"
+                defaultValue="PVS_PROG"
+                aria-label="สาขางาน"
+                className="w-full p-2.5 rounded-xl border border-slate-200 bg-white font-medium"
+              >
+                <option value="PVC_ALL">เทคโนโลยีคอมพิวเตอร์ (ปวช. 18 สัปดาห์)</option>
+                <option value="PVS_PROG">ปวส. สาขางานโปรแกรมเมอร์ (15 สัปดาห์)</option>
+                <option value="PVS_NET">ปวส. สาขางานเครือข่าย (15 สัปดาห์)</option>
+                <option value="PVS_GAME">ปวส. สาขางานเกมและแอนิเมชัน (15 สัปดาห์)</option>
+                <option value="PVS_TECH">ปวส. สาขางานเทคโนโลยีคอมพิวเตอร์ (15 สัปดาห์)</option>
+              </select>
+              <p className="text-[11px] text-slate-400 mt-1">
+                * หากเลือกระดับ ปวช. ระบบจะจัดเข้าสาขาเทคโนโลยีคอมพิวเตอร์ (ปวช. 18 สัปดาห์) อัตโนมัติ
+              </p>
+            </div>
+
+            <div>
+              <label htmlFor="std-pass" className="block font-bold text-slate-700 mb-1">
+                รหัสผ่านเริ่มต้น
+              </label>
               <input
+                id="std-pass"
                 type="password"
                 name="password"
-                defaultValue="123456"
+                defaultValue="password123"
                 className="w-full p-2.5 rounded-xl border border-slate-200"
               />
             </div>
@@ -103,7 +140,7 @@ export default async function AdminStudentsPage() {
             >
               บันทึกข้อมูลนักศึกษา
             </button>
-          </form>
+          </ServerActionForm>
         </div>
 
         {/* Right: Students Table (8 cols) */}
@@ -119,8 +156,9 @@ export default async function AdminStudentsPage() {
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold uppercase tracking-wider">
                 <tr>
-                  <th className="p-3">รหัสนักศึกษา</th>
+                  <th className="p-3">รหัสนักศึกษา / Username</th>
                   <th className="p-3">ชื่อ-นามสกุล</th>
+                  <th className="p-3">ระดับชั้น & สาขางาน</th>
                   <th className="p-3">กลุ่มโครงงาน</th>
                   <th className="p-3 text-right">การจัดการ</th>
                 </tr>
@@ -130,8 +168,22 @@ export default async function AdminStudentsPage() {
                   const group = std.groupMemberships[0]?.group;
                   return (
                     <tr key={std.id} className="hover:bg-slate-50/50">
-                      <td className="p-3 font-bold text-indigo-700">{std.studentCode}</td>
+                      <td className="p-3">
+                        <div className="font-bold text-indigo-700">{std.studentCode || std.username}</div>
+                        <div className="text-[10px] text-slate-400">username: {std.username}</div>
+                      </td>
                       <td className="p-3 font-semibold text-slate-800">{std.name}</td>
+                      <td className="p-3">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                            std.programLevel === "PVC"
+                              ? "bg-amber-50 text-amber-800 border-amber-200"
+                              : "bg-blue-50 text-blue-700 border-blue-200"
+                          }`}
+                        >
+                          {getProgramLevelLabel(std.programLevel)} • {getMajorLabel(std.majorCode)}
+                        </span>
+                      </td>
                       <td className="p-3 text-slate-600">
                         {group ? (
                           <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 font-bold border border-emerald-200 text-[10px]">
@@ -169,4 +221,3 @@ export default async function AdminStudentsPage() {
     </div>
   );
 }
-

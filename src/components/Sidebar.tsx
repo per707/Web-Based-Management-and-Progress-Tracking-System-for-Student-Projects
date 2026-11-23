@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { logoutAction } from "@/actions/authActions";
@@ -20,15 +20,16 @@ import {
   Clock,
   AlertCircle,
   FileText,
-  UserCheck,
   Megaphone,
   Sparkles,
-  ShieldAlert,
+  ShieldCheck,
   GraduationCap,
   PanelLeftClose,
   PanelLeftOpen,
   LogOut,
   FolderOpen,
+  Calendar,
+  X,
 } from "lucide-react";
 import { TaskStatusInfo } from "@/lib/workflow";
 
@@ -42,6 +43,19 @@ interface SidebarProps {
     tier1Pending: number;
     tier2Pending: number;
   };
+  badgeCounts?: {
+    tier1Pending?: number;
+    tier2Pending?: number;
+    advisorRequestsPending?: number;
+    expertInvitesPending?: number;
+    instructorDefensePending?: number;
+    deptHeadPending?: number;
+  };
+  mobileOpen?: boolean;
+  mobileDrawerVisible?: boolean;
+  isDraggingMobile?: boolean;
+  onCloseMobile?: () => void;
+  onNavigateMobile?: () => void;
 }
 
 export function Sidebar({
@@ -51,20 +65,77 @@ export function Sidebar({
   taskCategories,
   taskStatuses,
   reviewCounts = { tier1Pending: 0, tier2Pending: 0 },
+  badgeCounts,
+  mobileOpen = false,
+  mobileDrawerVisible = false,
+  isDraggingMobile = false,
+  onCloseMobile,
+  onNavigateMobile,
 }: SidebarProps) {
   const pathname = usePathname();
   const [isPending, startTransition] = useTransition();
   const [isCollapsed, setIsCollapsed] = useState(false);
+  const [railTooltip, setRailTooltip] = useState<{
+    label: string;
+    top: number;
+    left: number;
+  } | null>(null);
+
+  const isDefensePassed = group?.topicDefense?.status === "PASSED";
 
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({
-    CHAPTERS: true,
-    TK_FORMS: true,
-    APPENDIX: false,
-    ADMIN: true,
-    INSTRUCTOR: true,
-    ADVISOR: true,
-    STUDENT: true,
+    CHAPTERS: pathname.startsWith("/chapters"),
+    APPENDIX: pathname.startsWith("/appendix"),
+    LOCKED_PREVIEW: false,
   });
+
+  useEffect(() => {
+    setOpenSections((prev) => ({
+      ...prev,
+      CHAPTERS: pathname.startsWith("/chapters") ? true : prev.CHAPTERS,
+      APPENDIX: pathname.startsWith("/appendix") ? true : prev.APPENDIX,
+    }));
+  }, [pathname]);
+
+  // Close mobile drawer on Escape
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onCloseMobile?.();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [mobileOpen, onCloseMobile]);
+
+  useEffect(() => {
+    setRailTooltip(null);
+  }, [isCollapsed, pathname]);
+
+  const showRailTooltip = (e: React.SyntheticEvent<HTMLElement>, label: string) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    setRailTooltip({
+      label,
+      top: rect.top + rect.height / 2,
+      left: rect.right + 10,
+    });
+  };
+
+  const hideRailTooltip = () => setRailTooltip(null);
+
+  const getTooltipHandlers = (label: string, enabled: boolean) =>
+    enabled
+      ? {
+        onMouseEnter: (e: React.MouseEvent<HTMLElement>) => showRailTooltip(e, label),
+        onMouseLeave: hideRailTooltip,
+        onFocus: (e: React.FocusEvent<HTMLElement>) => showRailTooltip(e, label),
+        onBlur: hideRailTooltip,
+      }
+      : {};
+
+  const handleMobileNavigate = () => {
+    if (onNavigateMobile) onNavigateMobile();
+    else onCloseMobile?.();
+  };
 
   const toggleSection = (code: string) => {
     setOpenSections((prev) => ({ ...prev, [code]: !prev[code] }));
@@ -76,825 +147,706 @@ export function Sidebar({
     });
   };
 
-  const getRoleBadge = (role: string) => {
+  const getRoleLabel = (role: string) => {
     switch (role) {
       case "STUDENT":
-        return (
-          <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-blue-100 text-blue-800">
-            นักศึกษา
-          </span>
-        );
+        return "นักศึกษา";
       case "ADVISOR":
-        return (
-          <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-purple-100 text-purple-800">
-            อาจารย์ผู้เชี่ยวชาญ
-          </span>
-        );
+        return "อาจารย์ที่ปรึกษา";
       case "INSTRUCTOR":
-        return (
-          <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-emerald-100 text-emerald-800">
-            อาจารย์ประจำวิชา
-          </span>
-        );
+        return "อาจารย์ประจำวิชา";
       case "ADMIN":
-        return (
-          <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-rose-100 text-rose-800">
-            ผู้ดูแลระบบ
-          </span>
-        );
+        return "ผู้ดูแลระบบ";
       default:
-        return null;
+        return role;
     }
   };
 
-  const getAvatarInfo = (role: string, name: string) => {
-    switch (role) {
-      case "STUDENT":
-        return {
-          bg: "bg-blue-100 text-blue-700 ring-2 ring-blue-200",
-          letter: name ? name.charAt(0) : "ศ",
-        };
-      case "ADVISOR":
-        return {
-          bg: "bg-purple-100 text-purple-700 ring-2 ring-purple-200",
-          letter: "อ",
-        };
-      case "INSTRUCTOR":
-        return {
-          bg: "bg-emerald-100 text-emerald-700 ring-2 ring-emerald-200",
-          letter: "ว",
-        };
-      case "ADMIN":
-        return {
-          bg: "bg-rose-100 text-rose-700 ring-2 ring-rose-200",
-          letter: "A",
-        };
-      default:
-        return {
-          bg: "bg-slate-100 text-slate-700",
-          letter: "U",
-        };
-    }
+  const getAvatarLetter = (role: string, name?: string) => {
+    if (role === "STUDENT") return name ? name.charAt(0) : "ศ";
+    if (role === "ADVISOR") return "อ";
+    if (role === "INSTRUCTOR") return "ว";
+    if (role === "ADMIN") return "A";
+    return "U";
   };
 
-  const renderStatusDot = (taskCode: string) => {
+  const renderStatusDot = (colorClass: string, title: string) => (
+    <span
+      title={title}
+      className={`w-2 h-2 rounded-full shrink-0 ${colorClass}`}
+      aria-label={title}
+    />
+  );
+
+  const renderStatusIndicator = (taskCode: string) => {
     const info = taskStatuses[taskCode];
-    if (!info) return <span className="w-2 h-2 rounded-full bg-slate-300" />;
+    if (!info) return <span className="w-1.5 h-1.5 rounded-full bg-status-neutral-dot shrink-0" />;
 
     if (!info.isUnlocked) {
-      return <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />;
+      return (
+        <span title="ยังไม่ปลดล็อก" className="flex items-center">
+          <Lock className="w-3.5 h-3.5 text-ink-muted shrink-0" strokeWidth={1.75} />
+        </span>
+      );
     }
 
     switch (info.status) {
       case "APPROVED":
         return (
-          <span
-            className="w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-emerald-100 shrink-0"
-            title="ผ่านสมบูรณ์"
-          />
+          <span title="ผ่านการอนุมัติสมบูรณ์" className="flex items-center">
+            <CheckCircle2 className="w-3.5 h-3.5 text-status-success-fg shrink-0" strokeWidth={2} />
+          </span>
         );
       case "SUBMITTED_TIER1":
+        return (
+          <span title="รออาจารย์ที่ปรึกษาพิจารณา" className="flex items-center">
+            <Clock className="w-3.5 h-3.5 text-status-warning-fg shrink-0" strokeWidth={1.75} />
+          </span>
+        );
       case "SUBMITTED_TIER2":
         return (
-          <span
-            className="w-2.5 h-2.5 rounded-full bg-amber-500 ring-2 ring-amber-100 shrink-0"
-            title="รอตรวจ"
-          />
+          <span title="รออาจารย์ประจำวิชาอนุมัติ" className="flex items-center">
+            <Clock className="w-3.5 h-3.5 text-status-info-fg shrink-0" strokeWidth={1.75} />
+          </span>
         );
       case "CHANGES_REQUESTED_TIER1":
       case "CHANGES_REQUESTED_TIER2":
         return (
-          <span
-            className="w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-rose-100 shrink-0"
-            title="สั่งแก้ไข"
-          />
+          <span title="มีข้อเสนอแนะให้ปรับปรุงแก้ไข" className="flex items-center">
+            <AlertCircle className="w-3.5 h-3.5 text-status-danger-fg shrink-0" strokeWidth={1.75} />
+          </span>
         );
       default:
         return (
-          <span className="w-2.5 h-2.5 rounded-full bg-slate-300 shrink-0" title="แบบร่าง" />
+          <span
+            className="w-1.5 h-1.5 rounded-full bg-status-neutral-dot shrink-0"
+            title="แบบร่าง (ยังไม่ส่ง)"
+          />
         );
     }
   };
 
   const chaptersCategory = taskCategories.find((c) => c.code === "CHAPTERS");
-  const tkCategory = taskCategories.find((c) => c.code === "TK_FORMS");
   const appendixCategory = taskCategories.find((c) => c.code === "APPENDIX");
 
-  const avatarInfo = getAvatarInfo(currentUser?.role, currentUser?.name);
+  const renderNavLink = (
+    href: string,
+    label: string,
+    Icon: any,
+    badge?: React.ReactNode,
+    exactMatch = false,
+    isMobile = false
+  ) => {
+    const isActive = exactMatch
+      ? pathname === href
+      : pathname === href || pathname.startsWith(href + "/");
+
+    const compactRail = !isMobile && isCollapsed;
+
+    return (
+      <Link
+        href={href}
+        aria-label={label}
+        {...getTooltipHandlers(label, compactRail)}
+        onClick={() => {
+          hideRailTooltip();
+          if (isMobile) handleMobileNavigate();
+        }}
+        className={`group flex items-center transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${compactRail
+          ? "relative justify-center w-11 h-11 mx-auto rounded-full"
+          : `justify-between px-3.5 ${isMobile ? "min-h-[44px]" : "min-h-[40px]"} rounded-full`
+          } text-[13px] ${isActive
+            ? "bg-surface text-ink font-semibold shadow-sm ring-1 ring-hairline"
+            : "text-ink-secondary font-medium hover:text-ink hover:bg-surface-tonal"
+          }`}
+      >
+        <div className={`flex items-center min-w-0 ${compactRail ? "" : "gap-3"}`}>
+          <Icon
+            strokeWidth={1.75}
+            className={`w-[18px] h-[18px] shrink-0 transition-colors ${isActive ? "text-primary" : "text-ink-muted group-hover:text-ink"
+              }`}
+          />
+          {!compactRail && <span className="truncate">{label}</span>}
+        </div>
+        {!compactRail && badge && <div className="shrink-0 ml-2 flex items-center">{badge}</div>}
+        {compactRail && badge && (
+          <div className="absolute -top-0.5 -right-0.5 scale-75 origin-top-right pointer-events-none flex items-center">
+            {badge}
+          </div>
+        )}
+      </Link>
+    );
+  };
+
+  const renderNumericBadge = (count: number, colorClass = "bg-amber-500") =>
+    count > 0 ? (
+      <span
+        className={`min-w-[20px] h-5 px-1.5 rounded-full ${colorClass} text-white text-[11px] font-semibold inline-flex items-center justify-center`}
+      >
+        {count}
+      </span>
+    ) : null;
+
+  const renderDefenseDot = () => {
+    const def = group?.topicDefense;
+    if (def?.status === "PASSED") {
+      return renderStatusDot("bg-emerald-500", "ผ่านการสอบหัวข้อแล้ว");
+    }
+    if (
+      def?.status === "REVISION_REQUIRED" ||
+      def?.status === "MISSED" ||
+      def?.tk1Status === "CHANGES_REQUESTED_INSTRUCTOR" ||
+      def?.tk1Status === "CHANGES_REQUESTED_DEPT_HEAD"
+    ) {
+      return renderStatusDot("bg-rose-500", "ต้องแก้ไขหรือนัดสอบใหม่");
+    }
+    if (
+      def?.status === "CONDITIONAL_PASSED" ||
+      def?.status === "INSTRUCTOR_REQUESTED" ||
+      def?.tk1Status === "PENDING_INSTRUCTOR" ||
+      def?.tk1Status === "PENDING_DEPT_HEAD"
+    ) {
+      return renderStatusDot("bg-amber-500", "อยู่ระหว่างดำเนินการ");
+    }
+    if (def?.status === "SCHEDULED" || def?.tk1Status === "APPROVED") {
+      return renderStatusDot("bg-blue-500", "พร้อมสอบ / มีตารางสอบแล้ว");
+    }
+    if (!group?.isLocked) {
+      return <Lock className="w-3.5 h-3.5 text-ink-muted" strokeWidth={1.75} />;
+    }
+    return renderStatusDot("bg-status-neutral-dot", "พร้อมยื่นแบบ ทค.1");
+  };
+
+  const renderSidebarInner = (isMobile: boolean) => {
+    const compactRail = !isMobile && isCollapsed;
+    const avatarLetter = getAvatarLetter(currentUser?.role, currentUser?.name);
+    const totalWeeks = group?.track?.totalWeeks || (currentUser?.programLevel === "PVS" ? 15 : 18);
+
+    return (
+      <div className="flex flex-col h-full bg-canvas select-none">
+        {/* 1. Top Brand & Gemini-style Expand/Collapse Morph Control */}
+        <div
+          className={`px-3.5 pt-3.5 pb-2 flex items-center shrink-0 ${compactRail ? "justify-center" : "justify-between gap-2"
+            }`}
+        >
+          {compactRail ? (
+            <button
+              type="button"
+              onClick={() => {
+                hideRailTooltip();
+                setIsCollapsed(false);
+              }}
+              aria-label="เปิดแถบด้านข้าง"
+              {...getTooltipHandlers("เปิดแถบด้านข้าง", true)}
+              className="group relative w-11 h-11 rounded-full flex items-center justify-center hover:bg-surface-tonal transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            >
+              <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-emerald-600 to-teal-700 text-white flex items-center justify-center shadow-sm transition-all duration-150 group-hover:opacity-0 group-hover:scale-75 group-focus-visible:opacity-0 group-focus-visible:scale-75">
+                <GraduationCap className="w-[18px] h-[18px]" strokeWidth={2} />
+              </span>
+              <PanelLeftOpen
+                className="w-[18px] h-[18px] text-ink absolute opacity-0 scale-75 transition-all duration-150 group-hover:opacity-100 group-hover:scale-100 group-focus-visible:opacity-100 group-focus-visible:scale-100"
+                strokeWidth={1.75}
+              />
+            </button>
+          ) : (
+            <>
+              <Link
+                href="/dashboard"
+                onClick={() => isMobile && handleMobileNavigate()}
+                className="flex items-center gap-2.5 min-w-0 rounded-full px-1 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                title="ระบบบริหารจัดการวิชาโครงการ"
+              >
+                <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-emerald-600 to-teal-700 text-white flex items-center justify-center shadow-sm shrink-0">
+                  <GraduationCap className="w-[18px] h-[18px]" strokeWidth={2} />
+                </div>
+                <span className="text-[15px] font-bold text-ink tracking-tight truncate">
+                  ระบบโครงงาน
+                </span>
+              </Link>
+
+              <div className="flex items-center">
+                {isMobile ? (
+                  <button
+                    type="button"
+                    onClick={onCloseMobile}
+                    aria-label="ปิดเมนู"
+                    className="w-10 h-10 rounded-full flex items-center justify-center text-ink-secondary hover:text-ink hover:bg-surface-tonal transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  >
+                    <X className="w-5 h-5" strokeWidth={1.75} />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      hideRailTooltip();
+                      setIsCollapsed(true);
+                    }}
+                    aria-label="ปิดแถบด้านข้าง"
+                    {...getTooltipHandlers("ปิดแถบด้านข้าง", true)}
+                    className="w-9 h-9 rounded-full flex items-center justify-center text-ink-secondary hover:text-ink hover:bg-surface-tonal transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  >
+                    <PanelLeftClose className="w-[18px] h-[18px]" strokeWidth={1.75} />
+                  </button>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+
+        {/* 2. Scrollable Navigation — Priority-First Google Workspace IA */}
+        <div
+          onScroll={hideRailTooltip}
+          className="px-3 py-2 space-y-5 flex-1 min-h-0 overflow-y-auto"
+        >
+          {/* PRIMARY WORKSPACE BY ROLE */}
+          <div className="space-y-1">
+            {renderNavLink("/dashboard", "ภาพรวม", Home, null, true, isMobile)}
+
+            {/* ROLE: STUDENT */}
+            {userRole === "STUDENT" && (
+              <>
+                {renderNavLink(
+                  "/group",
+                  "กลุ่ม & ที่ปรึกษา",
+                  Users,
+                  group?.isLocked
+                    ? renderStatusDot("bg-emerald-500", "มีที่ปรึกษาแล้ว")
+                    : renderStatusDot("bg-amber-500", "รอตอบรับ / ยังไม่มีที่ปรึกษา"),
+                  false,
+                  isMobile
+                )}
+
+                {renderNavLink(
+                  "/defense",
+                  "ทค.1 & สอบหัวข้อ",
+                  CalendarCheck,
+                  renderDefenseDot(),
+                  false,
+                  isMobile
+                )}
+
+                {/* Phase B: Post-Defense Active Deliverables */}
+                {isDefensePassed ? (
+                  <div className="pt-3 space-y-1">
+                    {!compactRail && (
+                      <div className="px-3.5 py-1 text-[11px] font-semibold text-ink-muted">
+                        จัดทำเล่มและส่งงาน
+                      </div>
+                    )}
+
+                    {/* Chapters 1-5 */}
+                    {!compactRail ? (
+                      <div>
+                        <button
+                          type="button"
+                          onClick={() => toggleSection("CHAPTERS")}
+                          className={`w-full flex items-center justify-between px-3.5 ${isMobile ? "min-h-[44px]" : "min-h-[40px]"
+                            } text-[13px] font-medium rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${pathname.startsWith("/chapters")
+                              ? "text-ink font-semibold bg-surface-tonal/70"
+                              : "text-ink-secondary hover:text-ink hover:bg-surface-tonal"
+                            }`}
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <BookOpen
+                              className={`w-[18px] h-[18px] shrink-0 ${pathname.startsWith("/chapters") ? "text-primary" : "text-ink-muted"
+                                }`}
+                              strokeWidth={1.75}
+                            />
+                            <span className="truncate">เล่มรายงาน (บทที่ 1–5)</span>
+                          </div>
+                          {openSections["CHAPTERS"] ? (
+                            <ChevronDown className="w-4 h-4 text-ink-muted shrink-0" />
+                          ) : (
+                            <ChevronRight className="w-4 h-4 text-ink-muted shrink-0" />
+                          )}
+                        </button>
+
+                        {openSections["CHAPTERS"] && (
+                          <div className="mt-1 ml-5 pl-3 border-l border-hairline space-y-0.5">
+                            {chaptersCategory?.tasks?.map((task: any) => {
+                              const isActive = pathname === `/chapters/${task.code}`;
+                              const info = taskStatuses[task.code];
+                              return (
+                                <Link
+                                  key={task.id}
+                                  href={`/chapters/${task.code}`}
+                                  onClick={() => isMobile && handleMobileNavigate()}
+                                  className={`flex items-center justify-between px-3 ${isMobile ? "min-h-[40px]" : "min-h-[34px]"
+                                    } rounded-full text-xs transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${isActive
+                                      ? "bg-surface text-primary font-semibold shadow-sm ring-1 ring-hairline"
+                                      : "text-ink-secondary hover:text-ink hover:bg-surface-tonal"
+                                    } ${!info?.isUnlocked ? "opacity-65" : ""}`}
+                                >
+                                  <span className="truncate pr-2">{task.title.split(":")[0]}</span>
+                                  <div className="shrink-0 flex items-center">
+                                    {renderStatusIndicator(task.code)}
+                                  </div>
+                                </Link>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <Link
+                        href="/chapters/CH1"
+                        aria-label="เล่มรายงาน (บทที่ 1–5)"
+                        {...getTooltipHandlers("เล่มรายงาน (บทที่ 1–5)", true)}
+                        className={`w-11 h-11 mx-auto flex items-center justify-center rounded-full transition-all ${pathname.startsWith("/chapters")
+                          ? "bg-surface text-primary shadow-sm ring-1 ring-hairline"
+                          : "text-ink-muted hover:text-ink hover:bg-surface-tonal"
+                          }`}
+                      >
+                        <BookOpen className="w-[18px] h-[18px]" strokeWidth={1.75} />
+                      </Link>
+                    )}
+
+                    {/* TK2 Weekly Progress */}
+                    {renderNavLink(
+                      "/tk2",
+                      `บันทึก ทค.2 (${totalWeeks} สัปดาห์)`,
+                      FileSpreadsheet,
+                      renderStatusIndicator("TK2"),
+                      false,
+                      isMobile
+                    )}
+
+                    {/* Appendix */}
+                    {!compactRail ? (
+                      <div>
+                        <button
+                          type="button"
+                          onClick={() => toggleSection("APPENDIX")}
+                          className={`w-full flex items-center justify-between px-3.5 ${isMobile ? "min-h-[44px]" : "min-h-[40px]"
+                            } text-[13px] font-medium rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${pathname.startsWith("/appendix")
+                              ? "text-ink font-semibold bg-surface-tonal/70"
+                              : "text-ink-secondary hover:text-ink hover:bg-surface-tonal"
+                            }`}
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <Layers
+                              className={`w-[18px] h-[18px] shrink-0 ${pathname.startsWith("/appendix") ? "text-primary" : "text-ink-muted"
+                                }`}
+                              strokeWidth={1.75}
+                            />
+                            <span className="truncate">ส่วนประกอบเล่ม</span>
+                          </div>
+                          {openSections["APPENDIX"] ? (
+                            <ChevronDown className="w-4 h-4 text-ink-muted shrink-0" />
+                          ) : (
+                            <ChevronRight className="w-4 h-4 text-ink-muted shrink-0" />
+                          )}
+                        </button>
+
+                        {openSections["APPENDIX"] && (
+                          <div className="mt-1 ml-5 pl-3 border-l border-hairline space-y-0.5">
+                            {appendixCategory?.tasks?.map((task: any) => {
+                              const isActive = pathname === `/appendix/${task.code}`;
+                              const info = taskStatuses[task.code];
+                              return (
+                                <Link
+                                  key={task.id}
+                                  href={`/appendix/${task.code}`}
+                                  onClick={() => isMobile && handleMobileNavigate()}
+                                  className={`flex items-center justify-between px-3 ${isMobile ? "min-h-[40px]" : "min-h-[34px]"
+                                    } rounded-full text-xs transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${isActive
+                                      ? "bg-surface text-primary font-semibold shadow-sm ring-1 ring-hairline"
+                                      : "text-ink-secondary hover:text-ink hover:bg-surface-tonal"
+                                    } ${!info?.isUnlocked ? "opacity-65" : ""}`}
+                                >
+                                  <span className="truncate pr-2">{task.title.split("(")[0]}</span>
+                                  <div className="shrink-0 flex items-center">
+                                    {renderStatusIndicator(task.code)}
+                                  </div>
+                                </Link>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <Link
+                        href={`/appendix/${appendixCategory?.tasks?.[0]?.code || "APP_ABSTRACT_TH"}`}
+                        aria-label="ส่วนประกอบเล่ม"
+                        {...getTooltipHandlers("ส่วนประกอบเล่ม", true)}
+                        className={`w-11 h-11 mx-auto flex items-center justify-center rounded-full transition-all ${pathname.startsWith("/appendix")
+                          ? "bg-surface text-primary shadow-sm ring-1 ring-hairline"
+                          : "text-ink-muted hover:text-ink hover:bg-surface-tonal"
+                          }`}
+                      >
+                        <Layers className="w-[18px] h-[18px]" strokeWidth={1.75} />
+                      </Link>
+                    )}
+
+                    {/* TK Forms */}
+                    {renderNavLink("/tk-forms", "แบบฟอร์ม ทค.", FileText, null, false, isMobile)}
+                  </div>
+                ) : (
+                  /* Phase A: Keep Sidebar Clean — Forms accessible + Locked stages tucked quietly */
+                  <>
+                    {renderNavLink("/tk-forms", "แบบฟอร์ม ทค.", FileText, null, false, isMobile)}
+
+                    {!compactRail && (
+                      <div className="pt-2">
+                        <button
+                          type="button"
+                          onClick={() => toggleSection("LOCKED_PREVIEW")}
+                          className="w-full flex items-center justify-between px-3.5 min-h-[34px] text-[11px] font-medium text-ink-muted hover:text-ink rounded-full hover:bg-surface-tonal transition-colors"
+                        >
+                          <span className="inline-flex items-center gap-1.5">
+                            <Lock className="w-3 h-3" strokeWidth={1.75} />
+                            <span>หลังผ่านสอบหัวข้อ</span>
+                          </span>
+                          {openSections["LOCKED_PREVIEW"] ? (
+                            <ChevronDown className="w-3.5 h-3.5" />
+                          ) : (
+                            <ChevronRight className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+
+                        {openSections["LOCKED_PREVIEW"] && (
+                          <div className="mt-1 ml-4 pl-2.5 border-l border-hairline space-y-0.5 opacity-75">
+                            <Link
+                              href="/chapters/CH1"
+                              onClick={() => isMobile && handleMobileNavigate()}
+                              className="flex items-center justify-between px-3 min-h-[34px] rounded-full text-xs text-ink-muted hover:text-ink hover:bg-surface-tonal transition"
+                            >
+                              <span>เล่มรายงาน บทที่ 1–5</span>
+                              <Lock className="w-3 h-3" />
+                            </Link>
+                            <Link
+                              href="/tk2"
+                              onClick={() => isMobile && handleMobileNavigate()}
+                              className="flex items-center justify-between px-3 min-h-[34px] rounded-full text-xs text-ink-muted hover:text-ink hover:bg-surface-tonal transition"
+                            >
+                              <span>บันทึก ทค.2 ({totalWeeks} สัปดาห์)</span>
+                              <Lock className="w-3 h-3" />
+                            </Link>
+                            <Link
+                              href={`/appendix/${appendixCategory?.tasks?.[0]?.code || "APP_ABSTRACT_TH"}`}
+                              onClick={() => isMobile && handleMobileNavigate()}
+                              className="flex items-center justify-between px-3 min-h-[34px] rounded-full text-xs text-ink-muted hover:text-ink hover:bg-surface-tonal transition"
+                            >
+                              <span>ส่วนประกอบเล่ม</span>
+                              <Lock className="w-3 h-3" />
+                            </Link>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </>
+                )}
+              </>
+            )}
+
+            {/* ROLE: ADVISOR */}
+            {userRole === "ADVISOR" && (
+              <>
+                {renderNavLink(
+                  "/review/tier1",
+                  "คิวตรวจเอกสาร",
+                  ClipboardList,
+                  renderNumericBadge(
+                    badgeCounts?.tier1Pending ?? reviewCounts.tier1Pending,
+                    "bg-amber-500"
+                  ),
+                  false,
+                  isMobile
+                )}
+                {renderNavLink(
+                  "/advisor/requests",
+                  "คำขอเป็นที่ปรึกษา",
+                  Users,
+                  renderNumericBadge(badgeCounts?.advisorRequestsPending ?? 0, "bg-rose-500"),
+                  false,
+                  isMobile
+                )}
+                {renderNavLink(
+                  "/defense",
+                  "สอบหัวข้อ & ผู้เชี่ยวชาญ",
+                  CalendarCheck,
+                  renderNumericBadge(badgeCounts?.expertInvitesPending ?? 0, "bg-violet-600"),
+                  false,
+                  isMobile
+                )}
+                {renderNavLink("/projects", "โครงงานในความดูแล", FolderOpen, null, false, isMobile)}
+                {renderNavLink("/advisor/profile", "ความเชี่ยวชาญของฉัน", Sparkles, null, false, isMobile)}
+              </>
+            )}
+
+            {/* ROLE: INSTRUCTOR */}
+            {userRole === "INSTRUCTOR" && (
+              <>
+                {renderNavLink(
+                  "/defense",
+                  "ทค.1 & สอบหัวข้อ",
+                  CalendarCheck,
+                  renderNumericBadge(badgeCounts?.instructorDefensePending ?? 0, "bg-amber-500"),
+                  false,
+                  isMobile
+                )}
+                {renderNavLink(
+                  "/review/tier2",
+                  "คิวอนุมัติเอกสาร",
+                  ClipboardList,
+                  renderNumericBadge(
+                    badgeCounts?.tier2Pending ?? reviewCounts.tier2Pending,
+                    "bg-blue-600"
+                  ),
+                  false,
+                  isMobile
+                )}
+                {renderNavLink("/projects", "คลังโครงงาน", FolderOpen, null, false, isMobile)}
+                {renderNavLink("/instructor/schedule", "ตั้งค่ารอบ ทค.2", SlidersHorizontal, null, false, isMobile)}
+              </>
+            )}
+
+            {/* ROLE: ADMIN */}
+            {userRole === "ADMIN" && (
+              <>
+                {renderNavLink("/admin/students", "รายชื่อนักศึกษา", Users, null, false, isMobile)}
+                {renderNavLink("/admin/teachers", "รายชื่อคณาจารย์", GraduationCap, null, false, isMobile)}
+                {renderNavLink("/projects", "คลังโครงงาน", FolderOpen, null, false, isMobile)}
+                {renderNavLink("/defense", "ทค.1 & สอบหัวข้อ", CalendarCheck, null, false, isMobile)}
+                {renderNavLink("/instructor/schedule", "ตั้งค่ารอบ ทค.2", SlidersHorizontal, null, false, isMobile)}
+              </>
+            )}
+          </div>
+
+          {/* INDEPENDENT ROLE: DEPARTMENT HEAD */}
+          {(currentUser?.isDepartmentHead || userRole === "ADMIN" || currentUser?.isAdmin) && (
+            <div className="space-y-1">
+              {!compactRail && (
+                <div className="px-3.5 py-1 text-[11px] font-semibold text-primary">
+                  หัวหน้าแผนกวิชา
+                </div>
+              )}
+              {renderNavLink(
+                "/dept-head/approvals",
+                "อนุมัติ ทค.1 (แผนก)",
+                ShieldCheck,
+                renderNumericBadge(badgeCounts?.deptHeadPending ?? 0, "bg-violet-600"),
+                false,
+                isMobile
+              )}
+            </div>
+          )}
+
+          {/* SECONDARY: COURSE NEWS & EXAM SCHEDULE */}
+          <div className="space-y-1">
+            {!compactRail && (
+              <div className="px-3.5 py-1 text-[11px] font-semibold text-ink-muted">
+                ข่าวสารและตารางสอบ
+              </div>
+            )}
+            {renderNavLink("/announcements", "ประกาศรายวิชา", Megaphone, null, false, isMobile)}
+            {renderNavLink("/exam-schedule", "ตารางสอบ", Calendar, null, false, isMobile)}
+          </div>
+        </div>
+
+        {/* 3. Bottom Pinned User Profile Footer */}
+        {currentUser && (
+          <div className="p-3 shrink-0 mt-auto">
+            {!compactRail ? (
+              <div className="flex items-center justify-between gap-2.5 px-2 py-1.5 rounded-2xl hover:bg-surface-tonal/70 transition-colors">
+                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                  <div className="w-9 h-9 rounded-full bg-slate-800 text-white flex items-center justify-center font-semibold text-xs shrink-0">
+                    {avatarLetter}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-semibold text-ink truncate leading-tight">
+                      {currentUser.name}
+                    </p>
+                    <p className="text-[11px] text-ink-muted truncate mt-0.5">
+                      {getRoleLabel(currentUser.role)}
+                      {currentUser.isDepartmentHead ? " • หัวหน้าแผนก" : ""}
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  disabled={isPending}
+                  title="ออกจากระบบ"
+                  aria-label="ออกจากระบบ"
+                  className="w-9 h-9 rounded-full flex items-center justify-center text-ink-muted hover:text-status-danger-fg hover:bg-status-danger-bg transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                >
+                  <LogOut className="w-4 h-4" strokeWidth={1.75} />
+                </button>
+              </div>
+            ) : (
+              <div className="flex flex-col items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  disabled={isPending}
+                  aria-label="ออกจากระบบ"
+                  {...getTooltipHandlers("ออกจากระบบ", true)}
+                  className="w-10 h-10 rounded-full flex items-center justify-center text-ink-muted hover:text-status-danger-fg hover:bg-status-danger-bg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                >
+                  <LogOut className="w-[18px] h-[18px]" strokeWidth={1.75} />
+                </button>
+                <div
+                  tabIndex={0}
+                  aria-label={`${currentUser.name} (${getRoleLabel(currentUser.role)})`}
+                  {...getTooltipHandlers(
+                    `${currentUser.name} (${getRoleLabel(currentUser.role)})`,
+                    true
+                  )}
+                  className="w-9 h-9 rounded-full bg-slate-800 text-white flex items-center justify-center font-semibold text-xs shrink-0 cursor-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                >
+                  {avatarLetter}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
-    <aside
-      className={`${
-        isCollapsed ? "w-20" : "w-72"
-      } bg-white border-r border-slate-200 flex flex-col shrink-0 select-none h-full transition-all duration-300 ease-in-out`}
-    >
-      {/* Sidebar Header: Toggle Expand/Collapse */}
-      <div
-        className={`px-3 py-3 border-b border-slate-100 flex items-center shrink-0 ${
-          isCollapsed ? "justify-center" : "justify-between"
-        }`}
+    <>
+      {/* Desktop: Permanent Collapsible Rail / Expanded Sidebar */}
+      <aside
+        className={`hidden md:flex flex-col shrink-0 h-full transition-all duration-300 ease-in-out z-40 ${isCollapsed ? "w-[72px]" : "w-[268px]"
+          }`}
       >
-        {!isCollapsed && (
-          <div className="flex items-center gap-2 text-xs font-bold text-slate-500 uppercase tracking-wider">
-            <span className="w-2 h-2 rounded-full bg-indigo-600" />
-            <span>เมนูระบบ</span>
-          </div>
-        )}
-        <button
-          type="button"
-          onClick={() => setIsCollapsed(!isCollapsed)}
-          title={isCollapsed ? "ขยายแถบเมนู (Expand)" : "ย่อแถบเมนู (Collapse)"}
-          className="p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 transition"
+        {renderSidebarInner(false)}
+      </aside>
+
+      {/* Global Fixed Floating Pill Tooltip */}
+      {railTooltip && (
+        <div
+          role="tooltip"
+          style={{ top: railTooltip.top, left: railTooltip.left }}
+          className="hidden md:block fixed -translate-y-1/2 px-3 py-1.5 rounded-full bg-slate-900 text-white text-xs font-medium whitespace-nowrap shadow-lg pointer-events-none z-[60]"
         >
-          {isCollapsed ? (
-            <PanelLeftOpen className="w-4 h-4" />
-          ) : (
-            <PanelLeftClose className="w-4 h-4" />
-          )}
-        </button>
-      </div>
-
-      {/* Main Navigation Links (Scrollable independently like Gemini) */}
-      <div className="p-3 space-y-4 flex-1 min-h-0 overflow-y-auto">
-        {/* Main Dashboard Link */}
-        <div>
-          <Link
-            href="/dashboard"
-            title="แดชบอร์ดหน้าหลัก"
-            className={`flex items-center ${
-              isCollapsed ? "justify-center px-2 py-2.5" : "gap-3 px-3 py-2.5"
-            } rounded-xl text-sm font-semibold transition-colors ${
-              pathname === "/dashboard"
-                ? "bg-indigo-50 text-indigo-700 font-bold"
-                : "text-slate-700 hover:bg-slate-100"
-            }`}
-          >
-            <Home className="w-4 h-4 text-indigo-600 shrink-0" />
-            {!isCollapsed && (
-              <span className="truncate">
-                {userRole === "STUDENT"
-                  ? "แดชบอร์ดโครงงานของฉัน"
-                  : userRole === "ADVISOR"
-                  ? "แดชบอร์ดที่ปรึกษา"
-                  : userRole === "INSTRUCTOR"
-                  ? "แดชบอร์ดรายวิชา"
-                  : "ภาพรวมระบบ"}
-              </span>
-            )}
-          </Link>
-        </div>
-
-        {/* =========================================================================
-            ROLE 1: ADMIN (ผู้ดูแลระบบ)
-           ========================================================================= */}
-        {userRole === "ADMIN" && (
-          <div className="space-y-1">
-            {!isCollapsed && (
-              <div className="px-2 py-1 text-xs font-bold text-rose-700 uppercase tracking-wider flex items-center gap-1.5">
-                <ShieldAlert className="w-3.5 h-3.5" />
-                <span>การจัดการผู้ใช้ (Admin Only)</span>
-              </div>
-            )}
-
-            <Link
-              href="/admin/students"
-              title="จัดการรายชื่อนักศึกษา"
-              className={`flex items-center ${
-                isCollapsed ? "justify-center px-2 py-2" : "gap-2.5 px-3 py-2"
-              } rounded-xl text-xs font-bold transition-colors ${
-                pathname === "/admin/students"
-                  ? "bg-rose-50 text-rose-800"
-                  : "text-slate-700 hover:bg-slate-100"
-              }`}
-            >
-              <Users className="w-4 h-4 text-rose-600 shrink-0" />
-              {!isCollapsed && <span>จัดการรายชื่อนักศึกษา</span>}
-            </Link>
-
-            <Link
-              href="/admin/teachers"
-              title="จัดการรายชื่ออาจารย์"
-              className={`flex items-center ${
-                isCollapsed ? "justify-center px-2 py-2" : "gap-2.5 px-3 py-2"
-              } rounded-xl text-xs font-bold transition-colors ${
-                pathname === "/admin/teachers"
-                  ? "bg-rose-50 text-rose-800"
-                  : "text-slate-700 hover:bg-slate-100"
-              }`}
-            >
-              <GraduationCap className="w-4 h-4 text-rose-600 shrink-0" />
-              {!isCollapsed && <span>จัดการรายชื่ออาจารย์</span>}
-            </Link>
-
-            <Link
-              href="/projects"
-              title="โครงงานทั้งหมด"
-              className={`flex items-center ${
-                isCollapsed ? "justify-center px-2 py-2" : "gap-2.5 px-3 py-2"
-              } rounded-xl text-xs font-bold transition-colors ${
-                pathname.startsWith("/projects")
-                  ? "bg-rose-50 text-rose-800"
-                  : "text-slate-700 hover:bg-slate-100"
-              }`}
-            >
-              <FolderOpen className="w-4 h-4 text-rose-600 shrink-0" />
-              {!isCollapsed && <span>โครงงานทั้งหมด</span>}
-            </Link>
-          </div>
-        )}
-
-        {/* =========================================================================
-            ROLE 2: INSTRUCTOR (อาจารย์ประจำวิชา)
-           ========================================================================= */}
-        {userRole === "INSTRUCTOR" && (
-          <div className="space-y-1">
-            {!isCollapsed && (
-              <div className="px-2 py-1 text-xs font-bold text-blue-700 uppercase tracking-wider flex items-center gap-1.5">
-                <ClipboardList className="w-3.5 h-3.5" />
-                <span>เมนูอาจารย์ประจำวิชา</span>
-              </div>
-            )}
-
-            <Link
-              href="/review/tier2"
-              title="คิวตรวจด่าน 2 (ด่านสุดท้าย)"
-              className={`flex items-center ${
-                isCollapsed ? "justify-center px-2 py-2 relative" : "justify-between px-3 py-2"
-              } rounded-xl text-xs font-bold transition-colors ${
-                pathname === "/review/tier2"
-                  ? "bg-blue-50 text-blue-700"
-                  : "text-slate-700 hover:bg-slate-100"
-              }`}
-            >
-              <div className={`flex items-center ${isCollapsed ? "" : "gap-2"}`}>
-                <ClipboardList className="w-4 h-4 text-blue-600 shrink-0" />
-                {!isCollapsed && <span>คิวตรวจด่าน 2 (ด่านสุดท้าย)</span>}
-              </div>
-              {reviewCounts.tier2Pending > 0 && (
-                <span
-                  className={`${
-                    isCollapsed
-                      ? "absolute top-1 right-1 w-2 h-2 rounded-full bg-blue-600"
-                      : "px-2 py-0.5 text-[10px] font-bold rounded-full bg-blue-600 text-white"
-                  }`}
-                >
-                  {!isCollapsed && reviewCounts.tier2Pending}
-                </span>
-              )}
-            </Link>
-
-            <Link
-              href="/projects"
-              title="โครงงานทั้งหมด"
-              className={`flex items-center ${
-                isCollapsed ? "justify-center px-2 py-2" : "gap-2 px-3 py-2"
-              } rounded-xl text-xs font-medium transition-colors ${
-                pathname.startsWith("/projects")
-                  ? "bg-blue-50 text-blue-700 font-bold"
-                  : "text-slate-700 hover:bg-slate-100"
-              }`}
-            >
-              <FolderOpen className="w-4 h-4 text-blue-600 shrink-0" />
-              {!isCollapsed && <span>โครงงานทั้งหมด</span>}
-            </Link>
-
-            <Link
-              href="/defense"
-              title="ลงผลสอบหัวข้อ / จัดตารางสอบกลุ่ม"
-              className={`flex items-center ${
-                isCollapsed ? "justify-center px-2 py-2" : "gap-2 px-3 py-2"
-              } rounded-xl text-xs font-medium transition-colors ${
-                pathname === "/defense"
-                  ? "bg-blue-50 text-blue-700 font-bold"
-                  : "text-slate-700 hover:bg-slate-100"
-              }`}
-            >
-              <CalendarCheck className="w-4 h-4 text-blue-600 shrink-0" />
-              {!isCollapsed && <span>จัดวันสอบหัวข้อ (กลุ่ม)</span>}
-            </Link>
-
-            <Link
-              href="/exam-schedule"
-              title="ตารางสอบภาพรวมของวิชา"
-              className={`flex items-center ${
-                isCollapsed ? "justify-center px-2 py-2" : "gap-2 px-3 py-2"
-              } rounded-xl text-xs font-medium transition-colors ${
-                pathname === "/exam-schedule"
-                  ? "bg-blue-50 text-blue-700 font-bold"
-                  : "text-slate-700 hover:bg-slate-100"
-              }`}
-            >
-              <CalendarCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-              {!isCollapsed && <span>นัดหมายสอบภาพรวม</span>}
-            </Link>
-
-            <Link
-              href="/announcements"
-              title="กระดานประกาศข่าวสารรายวิชา"
-              className={`flex items-center ${
-                isCollapsed ? "justify-center px-2 py-2" : "gap-2 px-3 py-2"
-              } rounded-xl text-xs font-medium transition-colors ${
-                pathname === "/announcements"
-                  ? "bg-blue-50 text-blue-700 font-bold"
-                  : "text-slate-700 hover:bg-slate-100"
-              }`}
-            >
-              <Megaphone className="w-4 h-4 text-amber-600 shrink-0" />
-              {!isCollapsed && <span>กระดานประกาศรายวิชา</span>}
-            </Link>
-
-            <Link
-              href="/instructor/schedule"
-              title="ตั้งค่ารอบ ทค.2 (18 สัปดาห์)"
-              className={`flex items-center ${
-                isCollapsed ? "justify-center px-2 py-2" : "gap-2 px-3 py-2"
-              } rounded-xl text-xs font-medium transition-colors ${
-                pathname === "/instructor/schedule"
-                  ? "bg-blue-50 text-blue-700 font-bold"
-                  : "text-slate-700 hover:bg-slate-100"
-              }`}
-            >
-              <SlidersHorizontal className="w-4 h-4 text-slate-600 shrink-0" />
-              {!isCollapsed && <span>ตั้งค่ารอบ ทค.2 (18 สัปดาห์)</span>}
-            </Link>
-          </div>
-        )}
-
-        {/* =========================================================================
-            ROLE 3: ADVISOR (อาจารย์ผู้เชี่ยวชาญ)
-           ========================================================================= */}
-        {userRole === "ADVISOR" && (
-          <div className="space-y-1">
-            {!isCollapsed && (
-              <div className="px-2 py-1 text-xs font-bold text-purple-700 uppercase tracking-wider flex items-center gap-1.5">
-                <UserCheck className="w-3.5 h-3.5" />
-                <span>เมนูอาจารย์ผู้เชี่ยวชาญ</span>
-              </div>
-            )}
-
-            <Link
-              href="/review/tier1"
-              title="คิวตรวจด่าน 1 (ที่ปรึกษา)"
-              className={`flex items-center ${
-                isCollapsed ? "justify-center px-2 py-2 relative" : "justify-between px-3 py-2"
-              } rounded-xl text-xs font-bold transition-colors ${
-                pathname === "/review/tier1"
-                  ? "bg-purple-50 text-purple-700"
-                  : "text-slate-700 hover:bg-slate-100"
-              }`}
-            >
-              <div className={`flex items-center ${isCollapsed ? "" : "gap-2"}`}>
-                <ClipboardList className="w-4 h-4 text-purple-600 shrink-0" />
-                {!isCollapsed && <span>คิวตรวจด่าน 1 (ที่ปรึกษา)</span>}
-              </div>
-              {reviewCounts.tier1Pending > 0 && (
-                <span
-                  className={`${
-                    isCollapsed
-                      ? "absolute top-1 right-1 w-2 h-2 rounded-full bg-amber-500"
-                      : "px-2 py-0.5 text-[10px] font-bold rounded-full bg-amber-500 text-white"
-                  }`}
-                >
-                  {!isCollapsed && reviewCounts.tier1Pending}
-                </span>
-              )}
-            </Link>
-
-            <Link
-              href="/projects"
-              title="โครงงานในความดูแล"
-              className={`flex items-center ${
-                isCollapsed ? "justify-center px-2 py-2" : "gap-2 px-3 py-2"
-              } rounded-xl text-xs font-medium transition-colors ${
-                pathname.startsWith("/projects")
-                  ? "bg-purple-50 text-purple-700 font-bold"
-                  : "text-slate-700 hover:bg-slate-100"
-              }`}
-            >
-              <FolderOpen className="w-4 h-4 text-purple-600 shrink-0" />
-              {!isCollapsed && <span>โครงงานในความดูแล</span>}
-            </Link>
-
-            <Link
-              href="/advisor/requests"
-              title="คำขอเป็นที่ปรึกษา & กลุ่มที่ดูแล"
-              className={`flex items-center ${
-                isCollapsed ? "justify-center px-2 py-2" : "gap-2 px-3 py-2"
-              } rounded-xl text-xs font-medium transition-colors ${
-                pathname === "/advisor/requests"
-                  ? "bg-purple-50 text-purple-700 font-bold"
-                  : "text-slate-700 hover:bg-slate-100"
-              }`}
-            >
-              <Users className="w-4 h-4 text-purple-600 shrink-0" />
-              {!isCollapsed && <span>คำขอเป็นที่ปรึกษา & กลุ่มที่ดูแล</span>}
-            </Link>
-
-            <Link
-              href="/advisor/profile"
-              title="โปรไฟล์ผู้เชี่ยวชาญ (ของฉัน)"
-              className={`flex items-center ${
-                isCollapsed ? "justify-center px-2 py-2" : "gap-2 px-3 py-2"
-              } rounded-xl text-xs font-medium transition-colors ${
-                pathname === "/advisor/profile"
-                  ? "bg-purple-50 text-purple-700 font-bold"
-                  : "text-slate-700 hover:bg-slate-100"
-              }`}
-            >
-              <Sparkles className="w-4 h-4 text-purple-600 shrink-0" />
-              {!isCollapsed && <span>โปรไฟล์ผู้เชี่ยวชาญ (ของฉัน)</span>}
-            </Link>
-
-            <Link
-              href="/announcements"
-              title="ประกาศจากอาจารย์ประจำวิชา"
-              className={`flex items-center ${
-                isCollapsed ? "justify-center px-2 py-2" : "gap-2 px-3 py-2"
-              } rounded-xl text-xs font-medium transition-colors ${
-                pathname === "/announcements"
-                  ? "bg-purple-50 text-purple-700 font-bold"
-                  : "text-slate-700 hover:bg-slate-100"
-              }`}
-            >
-              <Megaphone className="w-4 h-4 text-amber-600 shrink-0" />
-              {!isCollapsed && <span>ประกาศจากอาจารย์ประจำวิชา</span>}
-            </Link>
-          </div>
-        )}
-
-        {/* =========================================================================
-            ROLE 4: STUDENT (นักศึกษา)
-           ========================================================================= */}
-        {userRole === "STUDENT" && (
-          <>
-            {/* Step 1 & Gate 1 */}
-            <div className="space-y-1">
-              {!isCollapsed && (
-                <div className="px-2 py-1 text-xs font-bold text-slate-500 uppercase tracking-wider">
-                  1. ก่อตั้งโครงงาน & สอบหัวข้อ
-                </div>
-              )}
-
-              <Link
-                href="/group"
-                title="กลุ่ม & ขอที่ปรึกษา"
-                className={`flex items-center ${
-                  isCollapsed ? "justify-center px-2 py-2" : "justify-between px-3 py-2"
-                } rounded-xl text-xs font-medium transition-colors ${
-                  pathname === "/group"
-                    ? "bg-indigo-50 text-indigo-700 font-bold"
-                    : "text-slate-700 hover:bg-slate-100"
-                }`}
-              >
-                <div className={`flex items-center ${isCollapsed ? "" : "gap-2"}`}>
-                  <Users className="w-4 h-4 text-indigo-600 shrink-0" />
-                  {!isCollapsed && <span>กลุ่ม & ขอที่ปรึกษา</span>}
-                </div>
-                {!isCollapsed &&
-                  (group?.isLocked ? (
-                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
-                      ล็อกแล้ว
-                    </span>
-                  ) : (
-                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">
-                      กำลังจัดตั้ง
-                    </span>
-                  ))}
-              </Link>
-
-              <Link
-                href="/defense"
-                title="สอบนำเสนอหัวข้อ (Gate)"
-                className={`flex items-center ${
-                  isCollapsed ? "justify-center px-2 py-2" : "justify-between px-3 py-2"
-                } rounded-xl text-xs font-medium transition-colors ${
-                  pathname === "/defense"
-                    ? "bg-indigo-50 text-indigo-700 font-bold"
-                    : "text-slate-700 hover:bg-slate-100"
-                }`}
-              >
-                <div className={`flex items-center ${isCollapsed ? "" : "gap-2"}`}>
-                  <CalendarCheck className="w-4 h-4 text-indigo-600 shrink-0" />
-                  {!isCollapsed && <span>สอบนำเสนอหัวข้อ (Gate)</span>}
-                </div>
-                {!isCollapsed &&
-                  (group?.topicDefense?.status === "PASSED" ? (
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                  ) : (
-                    <Lock className="w-3.5 h-3.5 text-slate-400" />
-                  ))}
-              </Link>
-            </div>
-
-            {/* Step 2: บทที่ 1-5 */}
-            <div className="space-y-1 border-t border-slate-100 pt-3">
-              {!isCollapsed ? (
-                <>
-                  <button
-                    onClick={() => toggleSection("CHAPTERS")}
-                    className="w-full flex items-center justify-between text-xs font-bold text-slate-700 uppercase tracking-wider px-2 py-1.5 hover:text-indigo-600"
-                  >
-                    <div className="flex items-center gap-2">
-                      <BookOpen className="w-4 h-4 text-indigo-600 shrink-0" />
-                      <span>2. หมวดบทที่ 1–5</span>
-                    </div>
-                    {openSections["CHAPTERS"] ? (
-                      <ChevronDown className="w-4 h-4" />
-                    ) : (
-                      <ChevronRight className="w-4 h-4" />
-                    )}
-                  </button>
-
-                  {openSections["CHAPTERS"] && (
-                    <div className="mt-1 space-y-1 pl-2">
-                      {chaptersCategory?.tasks?.map((task: any) => {
-                        const isActive = pathname === `/chapters/${task.code}`;
-                        const info = taskStatuses[task.code];
-                        return (
-                          <Link
-                            key={task.id}
-                            href={`/chapters/${task.code}`}
-                            title={task.title}
-                            className={`flex items-center justify-between px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
-                              isActive
-                                ? "bg-indigo-50 text-indigo-700 font-bold"
-                                : "text-slate-700 hover:bg-slate-100"
-                            } ${!info?.isUnlocked ? "opacity-75" : ""}`}
-                          >
-                            <div className="flex items-center gap-2 truncate pr-2">
-                              {renderStatusDot(task.code)}
-                              <span className="truncate">{task.title.split(":")[0]}</span>
-                            </div>
-                            {info?.isUnlocked && info.status === "APPROVED" && (
-                              <span className="text-[10px] text-emerald-700 font-bold">ผ่าน</span>
-                            )}
-                          </Link>
-                        );
-                      })}
-                    </div>
-                  )}
-                </>
-              ) : (
-                <Link
-                  href="/chapters/CH1"
-                  title="หมวดรายงานบทที่ 1–5"
-                  className={`flex items-center justify-center px-2 py-2 rounded-xl text-xs transition-colors ${
-                    pathname.startsWith("/chapters")
-                      ? "bg-indigo-50 text-indigo-700 font-bold"
-                      : "text-slate-700 hover:bg-slate-100"
-                  }`}
-                >
-                  <BookOpen className="w-4 h-4 text-indigo-600 shrink-0" />
-                </Link>
-              )}
-            </div>
-
-            {/* Step 3: แบบฟอร์ม ทค. */}
-            <div className="space-y-1 border-t border-slate-100 pt-3">
-              {!isCollapsed ? (
-                <>
-                  <button
-                    onClick={() => toggleSection("TK_FORMS")}
-                    className="w-full flex items-center justify-between text-xs font-bold text-slate-700 uppercase tracking-wider px-2 py-1.5 hover:text-indigo-600"
-                  >
-                    <div className="flex items-center gap-2">
-                      <FileSpreadsheet className="w-4 h-4 text-indigo-600 shrink-0" />
-                      <span>3. หมวดแบบฟอร์ม ทค.</span>
-                    </div>
-                    {openSections["TK_FORMS"] ? (
-                      <ChevronDown className="w-4 h-4" />
-                    ) : (
-                      <ChevronRight className="w-4 h-4" />
-                    )}
-                  </button>
-
-                  {openSections["TK_FORMS"] && (
-                    <div className="mt-1 space-y-1 pl-2">
-                      <Link
-                        href="/tk2"
-                        className={`flex items-center justify-between px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
-                          pathname === "/tk2"
-                            ? "bg-indigo-50 text-indigo-700 font-bold"
-                            : "text-slate-700 hover:bg-slate-100"
-                        }`}
-                      >
-                        <div className="flex items-center gap-2">
-                          <span className="w-2 h-2 rounded-full bg-blue-500" />
-                          <span>ทค.2 (รายงาน 18 สัปดาห์)</span>
-                        </div>
-                      </Link>
-
-                      <Link
-                        href="/tk-forms"
-                        className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
-                          pathname === "/tk-forms"
-                            ? "bg-indigo-50 text-indigo-700 font-bold"
-                            : "text-slate-500 hover:bg-slate-100"
-                        }`}
-                      >
-                        <FileText className="w-3.5 h-3.5 text-slate-400" />
-                        <span>แบบฟอร์ม ทค.1, 3, 4, 5 (ภายนอก)</span>
-                      </Link>
-                    </div>
-                  )}
-                </>
-              ) : (
-                <Link
-                  href="/tk2"
-                  title="ทค.2 (รายงาน 18 สัปดาห์)"
-                  className={`flex items-center justify-center px-2 py-2 rounded-xl text-xs transition-colors ${
-                    pathname === "/tk2"
-                      ? "bg-indigo-50 text-indigo-700 font-bold"
-                      : "text-slate-700 hover:bg-slate-100"
-                  }`}
-                >
-                  <FileSpreadsheet className="w-4 h-4 text-indigo-600 shrink-0" />
-                </Link>
-              )}
-            </div>
-
-            {/* Step 4: ส่วนประกอบเล่มและภาคผนวก */}
-            <div className="space-y-1 border-t border-slate-100 pt-3">
-              {!isCollapsed ? (
-                <>
-                  <button
-                    onClick={() => toggleSection("APPENDIX")}
-                    className="w-full flex items-center justify-between text-xs font-bold text-slate-700 uppercase tracking-wider px-2 py-1.5 hover:text-indigo-600"
-                  >
-                    <div className="flex items-center gap-2">
-                      <Layers className="w-4 h-4 text-indigo-600 shrink-0" />
-                      <span>4. ส่วนประกอบเล่ม & ภาคผนวก</span>
-                    </div>
-                    {openSections["APPENDIX"] ? (
-                      <ChevronDown className="w-4 h-4" />
-                    ) : (
-                      <ChevronRight className="w-4 h-4" />
-                    )}
-                  </button>
-
-                  {openSections["APPENDIX"] && (
-                    <div className="mt-1 space-y-1 pl-2">
-                      {appendixCategory?.tasks?.map((task: any) => {
-                        const isActive = pathname === `/appendix/${task.code}`;
-                        const info = taskStatuses[task.code];
-                        return (
-                          <Link
-                            key={task.id}
-                            href={`/appendix/${task.code}`}
-                            title={task.title}
-                            className={`flex items-center justify-between px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
-                              isActive
-                                ? "bg-indigo-50 text-indigo-700 font-bold"
-                                : "text-slate-700 hover:bg-slate-100"
-                            } ${!info?.isUnlocked ? "opacity-75" : ""}`}
-                          >
-                            <div className="flex items-center gap-2 truncate pr-2">
-                              {renderStatusDot(task.code)}
-                              <span className="truncate">{task.title.split("(")[0]}</span>
-                            </div>
-                          </Link>
-                        );
-                      })}
-                    </div>
-                  )}
-                </>
-              ) : (
-                <Link
-                  href="/appendix/AP1"
-                  title="ส่วนประกอบเล่ม & ภาคผนวก"
-                  className={`flex items-center justify-center px-2 py-2 rounded-xl text-xs transition-colors ${
-                    pathname.startsWith("/appendix")
-                      ? "bg-indigo-50 text-indigo-700 font-bold"
-                      : "text-slate-700 hover:bg-slate-100"
-                  }`}
-                >
-                  <Layers className="w-4 h-4 text-indigo-600 shrink-0" />
-                </Link>
-              )}
-            </div>
-
-            {/* Announcements & Exam Schedule (Read-only for Students) */}
-            <div className="space-y-1 border-t border-slate-100 pt-3">
-              {!isCollapsed && (
-                <div className="px-2 py-1 text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
-                  <Megaphone className="w-3 h-3 text-slate-400" />
-                  <span>กระดานข้อมูล & กำหนดการวิชา</span>
-                </div>
-              )}
-
-              <Link
-                href="/announcements"
-                title="ประกาศข่าวสารรายวิชา"
-                className={`flex items-center ${
-                  isCollapsed ? "justify-center px-2 py-2" : "gap-2.5 px-3 py-2"
-                } rounded-xl text-xs font-medium transition-colors ${
-                  pathname === "/announcements"
-                    ? "bg-indigo-50 text-indigo-700 font-bold"
-                    : "text-slate-700 hover:bg-slate-100"
-                }`}
-              >
-                <Megaphone className="w-4 h-4 text-amber-600 shrink-0" />
-                {!isCollapsed && <span>ประกาศข่าวสารรายวิชา</span>}
-              </Link>
-
-              <Link
-                href="/exam-schedule"
-                title="กำหนดการสอบภาพรวม"
-                className={`flex items-center ${
-                  isCollapsed ? "justify-center px-2 py-2" : "gap-2.5 px-3 py-2"
-                } rounded-xl text-xs font-medium transition-colors ${
-                  pathname === "/exam-schedule"
-                    ? "bg-indigo-50 text-indigo-700 font-bold"
-                    : "text-slate-700 hover:bg-slate-100"
-                }`}
-              >
-                <CalendarCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-                {!isCollapsed && <span>กำหนดการสอบภาพรวม</span>}
-              </Link>
-            </div>
-          </>
-        )}
-      </div>
-
-      {/* Footer info: Project info for student */}
-      {userRole === "STUDENT" && group && !isCollapsed && (
-        <div className="p-3 border-t border-slate-100 bg-slate-50/80 shrink-0">
-          <div className="text-xs">
-            <span className="font-semibold text-slate-500 text-[11px] block">
-              โครงงานของคุณ:
-            </span>
-            <p className="font-bold text-indigo-950 truncate mt-0.5">{group.titleTh}</p>
-            <p className="text-[11px] text-slate-500 mt-0.5">
-              ที่ปรึกษา: {group.advisor?.name || "ยังไม่มีที่ปรึกษา"}
-            </p>
-          </div>
+          {railTooltip.label}
         </div>
       )}
 
-      {/* Admin note */}
-      {userRole === "ADMIN" && !isCollapsed && (
-        <div className="p-3 border-t border-slate-100 bg-rose-50 text-rose-900 text-[11px] shrink-0">
-          <strong>โหมดผู้ดูแลระบบ:</strong> จัดการรายชื่อผู้ใช้เท่านั้น
-        </div>
-      )}
-
-      {/* User Profile Card (Sidebar Footer - Fixed at bottom like Gemini) */}
-      {currentUser && (
-        <div className="p-3 border-t border-slate-200 bg-white shrink-0 mt-auto">
-          {!isCollapsed ? (
-            <div className="flex items-center justify-between gap-2.5 p-1 rounded-xl hover:bg-slate-50 transition">
-              <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                <div
-                  className={`w-9 h-9 rounded-full flex items-center justify-center font-bold text-xs shrink-0 ${avatarInfo.bg}`}
-                >
-                  {avatarInfo.letter}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs font-bold text-slate-800 truncate leading-tight">
-                    {currentUser.name}
-                  </p>
-                  <div className="flex items-center gap-1.5 mt-1">
-                    {getRoleBadge(currentUser.role)}
-                  </div>
-                  <p className="text-[10px] text-slate-400 truncate mt-0.5">
-                    {currentUser.studentCode
-                      ? `รหัส: ${currentUser.studentCode}`
-                      : currentUser.department || currentUser.email}
-                  </p>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={handleLogout}
-                disabled={isPending}
-                title="ออกจากระบบ"
-                className="p-2 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition shrink-0"
-              >
-                <LogOut className="w-4 h-4" />
-              </button>
-            </div>
-          ) : (
-            <div className="flex flex-col items-center gap-2">
-              <div
-                title={`${currentUser.name} (${currentUser.role})`}
-                className={`w-9 h-9 rounded-full flex items-center justify-center font-bold text-xs shrink-0 cursor-default ${avatarInfo.bg}`}
-              >
-                {avatarInfo.letter}
-              </div>
-              <button
-                type="button"
-                onClick={handleLogout}
-                disabled={isPending}
-                title="ออกจากระบบ"
-                className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
-              >
-                <LogOut className="w-4 h-4" />
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-    </aside>
+      {/* Mobile: Full-screen Menu underneath Main View (parallax reveal like Gemini mobile app) */}
+      <aside
+        role="dialog"
+        aria-modal={mobileOpen ? "true" : undefined}
+        aria-hidden={!mobileOpen}
+        aria-label="เมนูนำทาง"
+        style={{
+          transform: mobileDrawerVisible
+            ? "translateX(calc(-18% + var(--drawer-p, 0) * 18%))"
+            : "translateX(-18%)",
+          opacity: mobileDrawerVisible ? "calc(0.4 + var(--drawer-p, 0) * 0.6)" : 0,
+        }}
+        className={`fixed inset-0 z-20 md:hidden w-full h-full bg-canvas ${mobileDrawerVisible ? "visible" : "invisible pointer-events-none"
+          } ${mobileOpen ? "pointer-events-auto" : "pointer-events-none"} ${isDraggingMobile
+            ? ""
+            : "transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+          }`}
+      >
+        {renderSidebarInner(true)}
+      </aside>
+    </>
   );
 }

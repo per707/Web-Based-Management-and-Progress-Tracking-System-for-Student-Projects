@@ -1,4 +1,5 @@
 import { getCurrentUser } from "@/lib/auth";
+import { getEligibleAdvisorsAndExperts } from "@/lib/academic";
 import { prisma } from "@/lib/prisma";
 import { GroupClientView } from "@/components/GroupClientView";
 import { redirect } from "next/navigation";
@@ -23,21 +24,8 @@ export default async function GroupPage() {
             topicDefense: true,
           },
         }),
-    // All advisors list with load counts (accepted vs pending)
-    prisma.user.findMany({
-      where: { role: "ADVISOR" },
-      include: {
-        advisedGroups: {
-          where: { isLocked: true },
-          select: {
-            id: true,
-            status: true,
-            isLocked: true,
-          },
-        },
-      },
-      orderBy: { name: "asc" },
-    }),
+    // Eligible advisors only (excludes active-term course instructors across PVC & PVS)
+    getEligibleAdvisorsAndExperts(),
     // Pending invitations for this user (only from groups that are not locked)
     prisma.groupMember.findMany({
       where: {

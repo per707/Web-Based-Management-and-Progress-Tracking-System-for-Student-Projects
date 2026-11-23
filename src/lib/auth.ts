@@ -1,20 +1,34 @@
 import { cookies } from "next/headers";
+import { cache } from "react";
+import { unstable_cache } from "next/cache";
 import { prisma } from "./prisma";
+import {
+  SESSION_COOKIE_NAME,
+  LEGACY_COOKIE_NAME,
+  verifySessionToken,
+} from "./session";
 
-export async function getCurrentUser() {
+/**
+ * Deduplicated per-request getCurrentUser
+ * Using React.cache ensures that within a single render pass (layout + page + components),
+ * the heavy database query across the network to Singapore is only executed ONCE.
+ */
+export const getCurrentUser = cache(async () => {
   const cookieStore = await cookies();
-  const userId = cookieStore.get("session_user_id")?.value;
 
-  let activeUserId = userId;
+  // 1. Verify cryptographically signed session token
+  const sessionToken = cookieStore.get(SESSION_COOKIE_NAME)?.value;
+  let activeUserId = verifySessionToken(sessionToken);
 
-  if (!activeUserId) {
-    // Default to the first student for seamless first visit demo
-    const defaultUser = await prisma.user.findFirst({
-      where: { username: "65010001" },
-    });
-    activeUserId = defaultUser?.id;
+  // 2. Dev-only fallback for legacy plain-text cookie during rollout
+  if (!activeUserId && process.env.NODE_ENV !== "production") {
+    const legacyUserId = cookieStore.get(LEGACY_COOKIE_NAME)?.value;
+    if (legacyUserId) {
+      activeUserId = legacyUserId;
+    }
   }
 
+  // 3. Return null if unauthenticated (strictly enforces route protection)
   if (!activeUserId) {
     return null;
   }
@@ -27,13 +41,58 @@ export async function getCurrentUser() {
         include: {
           group: {
             include: {
-              advisor: true,
-              members: {
-                include: {
-                  user: true,
+              advisor: {
+                select: {
+                  id: true,
+                  name: true,
+                  role: true,
+                  email: true,
+                  department: true,
+                  expertise: true,
+                  bio: true,
                 },
               },
-              topicDefense: true,
+              members: {
+                include: {
+                  user: {
+                    select: {
+                      id: true,
+                      name: true,
+                      role: true,
+                      studentCode: true,
+                      programLevel: true,
+                      majorCode: true,
+                      email: true,
+                      department: true,
+                    },
+                  },
+                },
+              },
+              topicDefense: {
+                include: {
+                  expert: {
+                    select: {
+                      id: true,
+                      name: true,
+                      email: true,
+                      expertise: true,
+                    },
+                  },
+                },
+              },
+              track: {
+                include: {
+                  term: true,
+                  instructor: {
+                    select: {
+                      id: true,
+                      name: true,
+                      email: true,
+                      isDepartmentHead: true,
+                    },
+                  },
+                },
+              },
             },
           },
         },
@@ -43,24 +102,83 @@ export async function getCurrentUser() {
         include: {
           members: {
             include: {
-              user: true,
+              user: {
+                select: {
+                  id: true,
+                  name: true,
+                  role: true,
+                  studentCode: true,
+                  email: true,
+                  department: true,
+                },
+              },
             },
           },
           topicDefense: true,
+          track: {
+            include: {
+              term: true,
+            },
+          },
         },
+      },
+      instructedTracks: {
+        where: { term: { isActive: true } },
+        include: { term: true },
       },
     },
   });
 
   return user;
+});
+
+export function isDemoAuthEnabled(): boolean {
+  if (process.env.ENABLE_DEMO_AUTH === "false") return false;
+  return true;
 }
 
-export async function getDemoUsers() {
-  return await prisma.user.findMany({
-    orderBy: [
-      { role: "asc" },
-      { username: "asc" },
-    ],
+async function queryDemoUsers() {
+  return prisma.user.findMany({
+    select: {
+      id: true,
+      name: true,
+      role: true,
+      username: true,
+      studentCode: true,
+      isDepartmentHead: true,
+      isAdmin: true,
+      programLevel: true,
+      majorCode: true,
+      instructedTracks: {
+        where: { term: { isActive: true } },
+        select: {
+          code: true,
+          level: true,
+          majorName: true,
+        },
+      },
+    },
+    orderBy: [{ role: "asc" }, { username: "asc" }],
   });
+}
+
+const _cachedDemoUsers = unstable_cache(
+  queryDemoUsers,
+  ["demo-users-list-v3"],
+  { revalidate: 300, tags: ["demo-users"] }
+);
+
+export async function getDemoUsers() {
+  if (!isDemoAuthEnabled()) {
+    return [];
+  }
+  if (process.env.NODE_ENV !== "production") {
+    return queryDemoUsers();
+  }
+  try {
+    return await _cachedDemoUsers();
+  } catch {
+    return queryDemoUsers();
+  }
 }
 

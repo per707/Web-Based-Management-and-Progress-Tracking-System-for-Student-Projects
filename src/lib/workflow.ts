@@ -14,56 +14,56 @@ export function getStatusBadge(status: string): { label: string; colorClass: str
     case "LOCKED":
       return {
         label: "ล็อก (ยังไม่ปลดล็อก)",
-        colorClass: "bg-gray-100 text-gray-600 border-gray-200",
-        dotColorClass: "bg-gray-400",
+        colorClass: "bg-status-neutral-bg text-status-neutral-fg border-transparent",
+        dotColorClass: "bg-status-neutral-dot",
       };
     case "DRAFT":
       return {
         label: "แบบร่าง / ยังไม่ส่ง",
-        colorClass: "bg-slate-100 text-slate-700 border-slate-200",
-        dotColorClass: "bg-slate-400",
+        colorClass: "bg-status-neutral-bg text-status-neutral-fg border-transparent",
+        dotColorClass: "bg-status-neutral-dot",
       };
     case "SUBMITTED_TIER1":
       return {
-        label: "รอตรวจด่าน 1 (ที่ปรึกษา)",
-        colorClass: "bg-amber-50 text-amber-700 border-amber-200",
-        dotColorClass: "bg-amber-500",
+        label: "รออาจารย์ที่ปรึกษาพิจารณา",
+        colorClass: "bg-status-warning-bg text-status-warning-fg border-transparent",
+        dotColorClass: "bg-status-warning-dot",
       };
     case "CHANGES_REQUESTED_TIER1":
       return {
-        label: "สั่งแก้ไขโดยที่ปรึกษา (ด่าน 1)",
-        colorClass: "bg-rose-50 text-rose-700 border-rose-200",
-        dotColorClass: "bg-rose-500",
+        label: "ส่งกลับแก้ไขโดยที่ปรึกษา",
+        colorClass: "bg-status-danger-bg text-status-danger-fg border-transparent",
+        dotColorClass: "bg-status-danger-dot",
       };
     case "SUBMITTED_TIER2":
       return {
-        label: "รอตรวจด่าน 2 (อาจารย์ประจำวิชา)",
-        colorClass: "bg-blue-50 text-blue-700 border-blue-200",
-        dotColorClass: "bg-blue-500",
+        label: "รออาจารย์ประจำวิชาอนุมัติ",
+        colorClass: "bg-status-info-bg text-status-info-fg border-transparent",
+        dotColorClass: "bg-status-info-dot",
       };
     case "CHANGES_REQUESTED_TIER2":
       return {
-        label: "สั่งแก้ไขโดยอาจารย์ประจำวิชา (ด่าน 2)",
-        colorClass: "bg-purple-50 text-purple-700 border-purple-200",
-        dotColorClass: "bg-purple-500",
+        label: "ส่งกลับแก้ไขโดยประจำวิชา",
+        colorClass: "bg-status-danger-bg text-status-danger-fg border-transparent",
+        dotColorClass: "bg-status-danger-dot",
       };
     case "APPROVED":
       return {
         label: "ผ่านสมบูรณ์",
-        colorClass: "bg-emerald-50 text-emerald-700 border-emerald-200",
-        dotColorClass: "bg-emerald-500",
+        colorClass: "bg-status-success-bg text-status-success-fg border-transparent",
+        dotColorClass: "bg-status-success-dot",
       };
     case "MISSED":
       return {
         label: "ขาดส่ง (เลยกำหนด)",
-        colorClass: "bg-red-50 text-red-700 border-red-200",
-        dotColorClass: "bg-red-500",
+        colorClass: "bg-status-danger-bg text-status-danger-fg border-transparent",
+        dotColorClass: "bg-status-danger-dot",
       };
     default:
       return {
         label: status,
-        colorClass: "bg-gray-50 text-gray-700 border-gray-200",
-        dotColorClass: "bg-gray-400",
+        colorClass: "bg-status-neutral-bg text-status-neutral-fg border-transparent",
+        dotColorClass: "bg-status-neutral-dot",
       };
   }
 }
@@ -71,7 +71,12 @@ export function getStatusBadge(status: string): { label: string; colorClass: str
 export function evaluateTaskAvailability(params: {
   task: DeliverableTask & { prerequisiteTask?: DeliverableTask | null };
   group: (ProjectGroup & { topicDefense?: TopicDefense | null }) | null;
-  allSubmissions: Submission[];
+  allSubmissions: Array<{
+    taskId: string;
+    groupId: string;
+    weekNumber?: number | null;
+    status: string;
+  }>;
 }): TaskStatusInfo {
   const { task, group, allSubmissions } = params;
 

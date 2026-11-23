@@ -43,37 +43,44 @@ export default async function ChapterPage({ params }: PageProps) {
     });
   }
 
-  const allSubmissions = activeGroup
-    ? await prisma.submission.findMany({
-        where: { groupId: activeGroup.id },
-      })
-    : [];
+  // Parallel lean fetch: group status submissions and current chapter submission
+  const [allSubmissions, currentSubmission] = activeGroup
+    ? await Promise.all([
+        prisma.submission.findMany({
+          where: { groupId: activeGroup.id },
+          select: {
+            taskId: true,
+            status: true,
+            groupId: true,
+            weekNumber: true,
+          },
+        }),
+        prisma.submission.findUnique({
+          where: {
+            groupId_taskId_weekNumber: {
+              groupId: activeGroup.id,
+              taskId: task.id,
+              weekNumber: 0,
+            },
+          },
+          include: {
+            submittedBy: { select: { id: true, name: true } },
+            feedbacks: {
+              orderBy: { createdAt: "desc" },
+              include: {
+                reviewer: { select: { id: true, name: true, role: true } },
+              },
+            },
+          },
+        }),
+      ])
+    : [[], null];
 
   const taskStatus = evaluateTaskAvailability({
     task,
     group: activeGroup,
     allSubmissions,
   });
-
-  // Current submission for this task
-  const currentSubmission = activeGroup
-    ? await prisma.submission.findUnique({
-        where: {
-          groupId_taskId_weekNumber: {
-            groupId: activeGroup.id,
-            taskId: task.id,
-            weekNumber: 0,
-          },
-        },
-        include: {
-          submittedBy: true,
-          feedbacks: {
-            orderBy: { createdAt: "desc" },
-            include: { reviewer: true },
-          },
-        },
-      })
-    : null;
 
   return (
     <div className="space-y-6">
@@ -101,31 +108,150 @@ export default async function ChapterPage({ params }: PageProps) {
         </div>
       </div>
 
-      {/* Two-Tier Review Flow Visualizer */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm">
-        <div className="flex items-center gap-2 text-xs font-bold text-slate-600 mb-3">
-          <Info className="w-4 h-4 text-indigo-600" />
-          <span>เส้นทางการตรวจ 2 ระดับ (Two-Tier Review Workflow)</span>
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-2 text-center text-xs">
-          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-            <span className="font-bold text-slate-700">1. นักศึกษาส่งงาน</span>
-            <p className="text-[11px] text-slate-500 mt-0.5">ใส่ไฟล์ลงกล่องเดี่ยว</p>
+      {/* Dynamic Two-Tier Review Flow Visualizer */}
+      {(() => {
+        const subStatus = currentSubmission?.status || "DRAFT";
+        const isStep1Active = subStatus === "DRAFT" || !currentSubmission || subStatus === "REVISION_REQUIRED";
+        const isStep2Active = subStatus === "SUBMITTED_TIER1";
+        const isStep3Active = subStatus === "SUBMITTED_TIER2";
+        const isStep4Active = subStatus === "APPROVED";
+
+        return (
+          <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3.5 pb-2.5 border-b border-slate-100">
+              <div className="flex items-center gap-2 text-xs font-bold text-slate-700">
+                <Info className="w-4 h-4 text-indigo-600" />
+                <span>กระบวนการพิจารณา 2 ลำดับขั้น (Two-Tier Evaluation Workflow)</span>
+              </div>
+              <span className="text-[11px] font-semibold text-slate-400">
+                * ต้องผ่านการพิจารณาครบทั้ง 2 ระดับจึงจะถือว่าผ่านบทสมบูรณ์
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+              {/* Step 1: Student Submission */}
+              <div
+                className={`p-3.5 rounded-xl border transition-all ${
+                  isStep1Active
+                    ? "bg-indigo-50/70 border-indigo-300 ring-2 ring-indigo-200/70"
+                    : "bg-slate-50/60 border-slate-200"
+                }`}
+              >
+                <div className="flex items-center justify-between mb-1">
+                  <span className={`font-bold ${isStep1Active ? "text-indigo-900" : "text-slate-700"}`}>
+                    1. นักศึกษาส่งงาน
+                  </span>
+                  {isStep1Active && (
+                    <span className="text-[10px] font-black px-1.5 py-0.2 rounded bg-indigo-200 text-indigo-900">
+                      ขั้นตอนปัจจุบัน
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] text-slate-500 leading-relaxed">
+                  อัปโหลดไฟล์ PDF/Word เข้ากล่องส่ง
+                </p>
+              </div>
+
+              {/* Step 2: Advisor Queue */}
+              <div
+                className={`p-3.5 rounded-xl border transition-all ${
+                  isStep2Active
+                    ? "bg-purple-50 border-purple-400 ring-2 ring-purple-200 shadow-2xs"
+                    : subStatus === "SUBMITTED_TIER2" || subStatus === "APPROVED"
+                    ? "bg-emerald-50/60 border-emerald-200"
+                    : "bg-slate-50/60 border-slate-200 opacity-80"
+                }`}
+              >
+                <div className="flex items-center justify-between mb-1">
+                  <span
+                    className={`font-bold ${
+                      isStep2Active
+                        ? "text-purple-900"
+                        : subStatus === "SUBMITTED_TIER2" || subStatus === "APPROVED"
+                        ? "text-emerald-800"
+                        : "text-slate-700"
+                    }`}
+                  >
+                    2. ที่ปรึกษาพิจารณา (ขั้นต้น)
+                  </span>
+                  {isStep2Active ? (
+                    <span className="text-[10px] font-black px-1.5 py-0.2 rounded bg-purple-200 text-purple-900 animate-pulse">
+                      กำลังพิจารณา
+                    </span>
+                  ) : subStatus === "SUBMITTED_TIER2" || subStatus === "APPROVED" ? (
+                    <span className="text-[10px] font-black px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-800">
+                      ✓ ผ่านแล้ว
+                    </span>
+                  ) : null}
+                </div>
+                <p className="text-[11px] text-slate-500 leading-relaxed">
+                  อาจารย์ที่ปรึกษากลั่นกรองและให้ข้อเสนอแนะ
+                </p>
+              </div>
+
+              {/* Step 3: Instructor Queue */}
+              <div
+                className={`p-3.5 rounded-xl border transition-all ${
+                  isStep3Active
+                    ? "bg-blue-50 border-blue-400 ring-2 ring-blue-200 shadow-2xs"
+                    : subStatus === "APPROVED"
+                    ? "bg-emerald-50/60 border-emerald-200"
+                    : "bg-slate-50/60 border-slate-200 opacity-80"
+                }`}
+              >
+                <div className="flex items-center justify-between mb-1">
+                  <span
+                    className={`font-bold ${
+                      isStep3Active
+                        ? "text-blue-900"
+                        : subStatus === "APPROVED"
+                        ? "text-emerald-800"
+                        : "text-slate-700"
+                    }`}
+                  >
+                    3. ประจำวิชาพิจารณา (ขั้นสุดท้าย)
+                  </span>
+                  {isStep3Active ? (
+                    <span className="text-[10px] font-black px-1.5 py-0.2 rounded bg-blue-200 text-blue-900 animate-pulse">
+                      กำลังพิจารณา
+                    </span>
+                  ) : subStatus === "APPROVED" ? (
+                    <span className="text-[10px] font-black px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-800">
+                      ✓ ผ่านแล้ว
+                    </span>
+                  ) : null}
+                </div>
+                <p className="text-[11px] text-slate-500 leading-relaxed">
+                  อาจารย์ประจำวิชาพิจารณาอนุมัติผลสมบูรณ์
+                </p>
+              </div>
+
+              {/* Step 4: Approved */}
+              <div
+                className={`p-3.5 rounded-xl border transition-all ${
+                  isStep4Active
+                    ? "bg-emerald-50 border-emerald-400 ring-2 ring-emerald-200 shadow-2xs"
+                    : "bg-slate-50/60 border-slate-200 opacity-80"
+                }`}
+              >
+                <div className="flex items-center justify-between mb-1">
+                  <span className={`font-bold ${isStep4Active ? "text-emerald-900" : "text-slate-700"}`}>
+                    4. อนุมัติสมบูรณ์
+                  </span>
+                  {isStep4Active && (
+                    <span className="text-[10px] font-black px-1.5 py-0.2 rounded bg-emerald-200 text-emerald-900">
+                      ✓ สำเร็จ
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] text-slate-500 leading-relaxed">
+                  บันทึกผลและปลดล็อกบทถัดไป
+                </p>
+              </div>
+            </div>
           </div>
-          <div className="p-3 rounded-xl bg-purple-50 border border-purple-200">
-            <span className="font-bold text-purple-800">2. คิวอาจารย์ที่ปรึกษา (ด่าน 1)</span>
-            <p className="text-[11px] text-purple-600 mt-0.5">ตรวจกลั่นกรอง / สั่งแก้</p>
-          </div>
-          <div className="p-3 rounded-xl bg-blue-50 border border-blue-200">
-            <span className="font-bold text-blue-800">3. คิวอาจารย์ประจำวิชา (ด่าน 2)</span>
-            <p className="text-[11px] text-blue-600 mt-0.5">ตรวจด่านสุดท้าย</p>
-          </div>
-          <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
-            <span className="font-bold text-emerald-800">4. ผ่านสมบูรณ์</span>
-            <p className="text-[11px] text-emerald-600 mt-0.5">ปลดล็อกบทถัดไป</p>
-          </div>
-        </div>
-      </div>
+        );
+      })()}
 
       {/* Main Grid: Submission Box & Sticky Feedback */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">

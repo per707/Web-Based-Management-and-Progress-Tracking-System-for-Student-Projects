@@ -55,8 +55,25 @@ export default async function AdvisorProfilePage() {
               className="w-full p-3 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-purple-500 font-medium"
             />
             <p className="text-[11px] text-slate-400 mt-1">
-              ระบุเทคโนโลยี อุปกรณ์ หรือสาขาที่ท่านยินดีให้คำปรึกษา
+              ระบุเทคโนโลยี อุปกรณ์ หรือสาขาที่ท่านยินดีให้คำปรึกษา เช่น:
             </p>
+            <div className="flex flex-wrap gap-1.5 mt-2">
+              {[
+                "IoT & Embedded Systems",
+                "Web & Cloud Applications",
+                "Mobile Development",
+                "AI & Machine Learning",
+                "Computer Vision",
+                "Cybersecurity & Networks",
+              ].map((tag) => (
+                <span
+                  key={tag}
+                  className="text-[10px] px-2 py-0.5 rounded-md bg-purple-50 text-purple-700 border border-purple-100 font-medium"
+                >
+                  {tag}
+                </span>
+              ))}
+            </div>
           </div>
 
           <div>
@@ -67,9 +84,12 @@ export default async function AdvisorProfilePage() {
               name="bio"
               rows={4}
               defaultValue={user.bio || ""}
-              placeholder="ระบุข้อกำหนด เช่น รับโครงงานด้านอุปกรณ์อัจฉริยะ, เน้นการประยุกต์ใช้งานจริง..."
+              placeholder="ระบุข้อกำหนด เช่น รับโครงงานด้านอุปกรณ์อัจฉริยะ, เน้นการประยุกต์ใช้งานจริง และสามารถวางลิงก์ผลงาน https://... ได้"
               className="w-full p-3 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-purple-500"
             />
+            <p className="text-[11px] text-slate-400 mt-1">
+              * สามารถวางลิงก์ผลงาน / Portfolio / GitHub (เช่น https://...) ในช่องนี้ได้ ระบบจะแสดงเป็นลิงก์คลิกได้ให้นักศึกษาเห็นอัตโนมัติ
+            </p>
           </div>
 
           <div className="pt-2 flex justify-end">

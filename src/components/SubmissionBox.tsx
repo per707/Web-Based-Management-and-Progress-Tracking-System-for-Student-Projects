@@ -311,8 +311,8 @@ export function SubmissionBox({
           <div className="flex flex-wrap items-center justify-between gap-3 mt-4">
             <p className="text-[11px] text-amber-700 bg-amber-50 px-2.5 py-1 rounded border border-amber-200">
               {currentSubmission?.filePath
-                ? "⚠️ การกดส่งจะเขียนทับไฟล์เดิมในกล่องนี้ และส่งเข้าคิวรอตรวจของอาจารย์"
-                : "ℹ️ เมื่อกดส่ง เอกสารจะถูกส่งเข้าคิวรอตรวจของอาจารย์ที่ปรึกษา (ด่าน 1)"}
+                ? "⚠️ การกดส่งจะเขียนทับไฟล์เดิมในกล่องนี้ และส่งเข้าสู่กระบวนการพิจารณาของอาจารย์"
+                : "ℹ️ เมื่อกดส่ง เอกสารจะถูกส่งให้อาจารย์ที่ปรึกษาพิจารณากลั่นกรองขั้นต้น"}
             </p>
             <button
               type="submit"

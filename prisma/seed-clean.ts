@@ -1,10 +1,47 @@
-// Clean Slate Seeder for Student Project Management System
-// Resets the system with all users, tasks, and schedules, but ZERO groups and ZERO submissions!
+// Clean Slate Seeder for Student Project Management System (Phase 1)
+// Resets the system with 17 users (PVC/PVS x 4 majors), active AcademicTerm, 5 CourseTracks (18w / 15w), and ZERO groups!
 import { PrismaClient } from "@prisma/client";
 import { createClient } from "@supabase/supabase-js";
 import { addDays, subDays, startOfWeek } from "date-fns";
+import bcrypt from "bcryptjs";
+import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
+
+function loadLocalEnvFile() {
+  const envFile = path.join(process.cwd(), ".env");
+  const proc = process as NodeJS.Process & { loadEnvFile?: (filePath?: string) => void };
+  if (typeof proc.loadEnvFile === "function") {
+    try {
+      proc.loadEnvFile(envFile);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+        console.warn("Could not load .env via process.loadEnvFile");
+      }
+    }
+    return;
+  }
+
+  try {
+    const content = fsSync.readFileSync(envFile, "utf8");
+    for (const rawLine of content.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith("#")) continue;
+      const eqIdx = line.indexOf("=");
+      if (eqIdx <= 0) continue;
+      const key = line.slice(0, eqIdx).trim();
+      if (process.env[key] !== undefined) continue;
+      const val = line.slice(eqIdx + 1).trim().replace(/^(['"])(.*)\1$/, "$2");
+      process.env[key] = val;
+    }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+      console.warn("Could not parse .env file");
+    }
+  }
+}
+
+loadLocalEnvFile();
 
 const prisma = new PrismaClient();
 
@@ -21,13 +58,18 @@ async function main() {
   await prisma.deliverableTask.deleteMany();
   await prisma.taskCategory.deleteMany();
   await prisma.weeklyTk2Schedule.deleteMany();
-  await prisma.semesterConfig.deleteMany();
+  await prisma.courseTrack.deleteMany();
+  await prisma.academicTerm.deleteMany();
   await prisma.user.deleteMany();
 
-  // Clean Supabase Cloud Storage bucket 'submissions'
+  // Clean Supabase Cloud Storage bucket 'submissions' only when using Supabase storage driver
+  const isLocalStorage = process.env.STORAGE_DRIVER === "local";
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "https://ooeoyqueyxfzhcxwcjur.supabase.co";
   const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
-  if (supabaseKey) {
+
+  if (isLocalStorage) {
+    console.log("⏭️ Skipping Supabase Cloud Storage cleanup (STORAGE_DRIVER=local)");
+  } else if (supabaseKey) {
     try {
       const supabase = createClient(supabaseUrl, supabaseKey, {
         auth: { persistSession: false, autoRefreshToken: false },
@@ -43,53 +85,234 @@ async function main() {
     }
   }
 
-  // Clean both uploads and public/uploads folders so no leftover files clutter the system
-  for (const dirName of ["uploads", path.join("public", "uploads")]) {
+  // Clean local upload folders (including nested group subdirectories in public/submissions)
+  for (const dirName of ["uploads", path.join("public", "uploads"), path.join("public", "submissions")]) {
     try {
       const uploadDir = path.join(process.cwd(), dirName);
-      const files = await fs.readdir(uploadDir);
-      for (const f of files) {
-        if (f !== ".gitkeep") {
-          await fs.unlink(path.join(uploadDir, f));
+      const entries = await fs.readdir(uploadDir);
+      for (const entry of entries) {
+        if (entry !== ".gitkeep") {
+          await fs.rm(path.join(uploadDir, entry), { recursive: true, force: true });
         }
       }
       console.log(`🧹 Cleaned ${dirName} directory successfully!`);
-    } catch {
-      // Ignore if directory doesn't exist yet
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+        console.warn(`Could not clean ${dirName} directory:`, err);
+      }
     }
   }
 
-  console.log("📅 2. Seeding Semester & 18-week TK2 Schedules...");
-  const today = new Date();
-  const currentWeekStart = startOfWeek(today, { weekStartsOn: 1 });
-  const semesterStartDate = subDays(currentWeekStart, 21); // Week 4 currently
+  console.log("👥 2. Seeding 17 Test Users (Admin, 5 Track Instructors [1 Dept Head], 3 Advisors/Experts, 8 Students)...");
+  const defaultPasswordHash = await bcrypt.hash("password123", 10);
 
-  await prisma.semesterConfig.create({
+  await prisma.user.create({
     data: {
-      id: "CURRENT",
-      academicYear: "2569",
-      semester: 1,
-      startDate: semesterStartDate,
-      totalWeeks: 18,
+      username: "admin",
+      password: defaultPasswordHash,
+      name: "นายสมศักดิ์ ผู้ดูแลระบบ",
+      role: "ADMIN",
+      isAdmin: true,
+      email: "admin@college.ac.th",
     },
   });
 
-  for (let i = 1; i <= 18; i++) {
-    const start = addDays(semesterStartDate, (i - 1) * 7);
-    const end = addDays(start, 6);
-    end.setHours(23, 59, 59, 999);
+  const instPvc = await prisma.user.create({
+    data: {
+      username: "inst_pvc",
+      password: defaultPasswordHash,
+      name: "ครูวิโรจน์ ประจำวิชา ปวช.",
+      role: "INSTRUCTOR",
+      email: "inst_pvc@college.ac.th",
+    },
+  });
 
-    await prisma.weeklyTk2Schedule.create({
+  const instProg = await prisma.user.create({
+    data: {
+      username: "inst_prog",
+      password: defaultPasswordHash,
+      name: "นายชวินทร์ พลหาญ",
+      role: "INSTRUCTOR",
+      isDepartmentHead: true,
+      email: "inst_prog@college.ac.th",
+    },
+  });
+
+  const instNet = await prisma.user.create({
+    data: {
+      username: "inst_net",
+      password: defaultPasswordHash,
+      name: "ครูสมชาย ฝ่ายเครือข่าย",
+      role: "INSTRUCTOR",
+      email: "inst_net@college.ac.th",
+    },
+  });
+
+  const instGame = await prisma.user.create({
+    data: {
+      username: "inst_game",
+      password: defaultPasswordHash,
+      name: "ครูนฤมล เกมและสื่อดิจิทัล",
+      role: "INSTRUCTOR",
+      email: "inst_game@college.ac.th",
+    },
+  });
+
+  const instTech = await prisma.user.create({
+    data: {
+      username: "inst_tech",
+      password: defaultPasswordHash,
+      name: "ครูประสิทธิ์ เทคโนโลยีคอมพิวเตอร์",
+      role: "INSTRUCTOR",
+      email: "inst_tech@college.ac.th",
+    },
+  });
+
+  await prisma.user.createMany({
+    data: [
+      {
+        username: "teacher1",
+        password: defaultPasswordHash,
+        name: "นายสุภภณ สวาสดิพันธ์",
+        role: "ADVISOR",
+        email: "teacher1@college.ac.th",
+        expertise: "Web Application, Database Systems, Cloud Computing",
+        bio: "ที่ปรึกษาโครงงานสายซอฟต์แวร์และฐานข้อมูล รับได้ทั้งระดับ ปวช. และ ปวส.",
+      },
+      {
+        username: "teacher2",
+        password: defaultPasswordHash,
+        name: "รศ.ดร.กานต์ นพคุณ",
+        role: "ADVISOR",
+        email: "teacher2@college.ac.th",
+        expertise: "Internet of Things (IoT), Network, Embedded Systems",
+        bio: "เชี่ยวชาญการประยุกต์ใช้เซนเซอร์ ฮาร์ดแวร์อัจฉริยะ และระบบเครือข่าย",
+      },
+      {
+        username: "teacher3",
+        password: defaultPasswordHash,
+        name: "ผศ.ดร.ชิดชนก นภากาศ",
+        role: "ADVISOR",
+        email: "teacher3@college.ac.th",
+        expertise: "Artificial Intelligence (AI), Game Dev, Multimedia",
+        bio: "เชี่ยวชาญปัญญาประดิษฐ์ การพัฒนาเกม 3 มิติ และสื่อประสมดิจิทัล",
+      },
+    ],
+  });
+
+  const studentData = [
+    { username: "pvc01", name: "นายธนภัทร สุขสมบูรณ์", code: "682010001", level: "PVC", major: "PVC_ALL" },
+    { username: "pvc02", name: "นางสาวกานดา นวลจันทร์", code: "682010002", level: "PVC", major: "PVC_ALL" },
+    { username: "pvs_prog01", name: "นายอินทนนท์ บุญทรง", code: "683010001", level: "PVS", major: "PVS_PROG" },
+    { username: "pvs_prog02", name: "นางสาวมินตรา โชคดี", code: "683010002", level: "PVS", major: "PVS_PROG" },
+    { username: "pvs_net01", name: "นายวรเมธ คงเจริญ", code: "683020001", level: "PVS", major: "PVS_NET" },
+    { username: "pvs_net02", name: "นางสาวศิริพร บุญตา", code: "683020002", level: "PVS", major: "PVS_NET" },
+    { username: "pvs_game01", name: "นายชัยวัฒน์ เก่งกล้า", code: "683030001", level: "PVS", major: "PVS_GAME" },
+    { username: "pvs_tech01", name: "นางสาวณิชา รุ่งเรือง", code: "683040001", level: "PVS", major: "PVS_TECH" },
+  ];
+
+  for (const s of studentData) {
+    await prisma.user.create({
       data: {
-        weekNumber: i,
-        title: `สัปดาห์ที่ ${i}`,
-        startDate: start,
-        endDate: end,
+        username: s.username,
+        password: defaultPasswordHash,
+        name: s.name,
+        role: "STUDENT",
+        studentCode: s.code,
+        programLevel: s.level,
+        majorCode: s.major,
+        email: `${s.code}@student.college.ac.th`,
       },
     });
   }
 
-  console.log("📚 3. Seeding Categories & Deliverable Tasks...");
+  console.log("📅 3. Seeding Active AcademicTerm, 5 CourseTracks (PVC 18w / 4x PVS 15w) & 78 TK2 Schedules...");
+  const today = new Date();
+  const currentWeekStart = startOfWeek(today, { weekStartsOn: 1 });
+  const semesterStartDate = subDays(currentWeekStart, 21); // Week 4 currently
+
+  const activeTerm = await prisma.academicTerm.create({
+    data: {
+      academicYear: "2569",
+      semester: 1,
+      isActive: true,
+    },
+  });
+
+  const trackDefs = [
+    {
+      code: "PVC_ALL",
+      level: "PVC",
+      majorName: "เทคโนโลยีคอมพิวเตอร์ (ปวช.)",
+      totalWeeks: 18,
+      defenseSchedulingMode: "INSTRUCTOR_FIRST",
+      instructorId: instPvc.id,
+    },
+    {
+      code: "PVS_PROG",
+      level: "PVS",
+      majorName: "โปรแกรมเมอร์",
+      totalWeeks: 15,
+      defenseSchedulingMode: "STUDENT_BOOKING",
+      instructorId: instProg.id,
+    },
+    {
+      code: "PVS_NET",
+      level: "PVS",
+      majorName: "เครือข่าย",
+      totalWeeks: 15,
+      defenseSchedulingMode: "INSTRUCTOR_FIRST",
+      instructorId: instNet.id,
+    },
+    {
+      code: "PVS_GAME",
+      level: "PVS",
+      majorName: "เกมและแอนิเมชัน",
+      totalWeeks: 15,
+      defenseSchedulingMode: "STUDENT_BOOKING",
+      instructorId: instGame.id,
+    },
+    {
+      code: "PVS_TECH",
+      level: "PVS",
+      majorName: "เทคโนโลยีคอมพิวเตอร์",
+      totalWeeks: 15,
+      defenseSchedulingMode: "INSTRUCTOR_FIRST",
+      instructorId: instTech.id,
+    },
+  ];
+
+  for (const td of trackDefs) {
+    const track = await prisma.courseTrack.create({
+      data: {
+        termId: activeTerm.id,
+        code: td.code,
+        level: td.level,
+        majorName: td.majorName,
+        totalWeeks: td.totalWeeks,
+        startDate: semesterStartDate,
+        defenseSchedulingMode: td.defenseSchedulingMode,
+        instructorId: td.instructorId,
+      },
+    });
+
+    for (let w = 1; w <= td.totalWeeks; w++) {
+      const start = addDays(semesterStartDate, (w - 1) * 7);
+      const end = addDays(start, 6);
+      end.setHours(23, 59, 59, 999);
+      await prisma.weeklyTk2Schedule.create({
+        data: {
+          trackId: track.id,
+          weekNumber: w,
+          title: `สัปดาห์ที่ ${w}`,
+          startDate: start,
+          endDate: end,
+        },
+      });
+    }
+  }
+
+  console.log("📚 4. Seeding Categories & Deliverable Tasks...");
   const catChapters = await prisma.taskCategory.create({
     data: {
       code: "CHAPTERS",
@@ -114,7 +337,6 @@ async function main() {
     },
   });
 
-  // Chapters 1 to 5 with Sequential Prerequisite
   const ch1 = await prisma.deliverableTask.create({
     data: {
       categoryId: catChapters.id,
@@ -146,7 +368,7 @@ async function main() {
     data: {
       categoryId: catChapters.id,
       code: "CH3",
-      title: "บทที่ 3: วิธีการดำเนินงานและสถาปัตยกรรมระบบ",
+      title: "บทที่ 3: วิธีการดำเนินงานและออกแบบระบบ",
       description: "ขั้นตอนการพัฒนา ผังระบบ การออกแบบฐานข้อมูล และวิธีทดลอง",
       sequence: 3,
       isSequentialPrerequisite: true,
@@ -170,7 +392,7 @@ async function main() {
     },
   });
 
-  await prisma.deliverableTask.create({
+  const ch5 = await prisma.deliverableTask.create({
     data: {
       categoryId: catChapters.id,
       code: "CH5",
@@ -184,13 +406,12 @@ async function main() {
     },
   });
 
-  // TK2 Task (18 weeks)
   await prisma.deliverableTask.create({
     data: {
       categoryId: catTkForms.id,
       code: "TK2",
       title: "แบบฟอร์ม ทค.2 (แบบรายงานความก้าวหน้าโครงงาน)",
-      description: "รายงานความก้าวหน้ารายสัปดาห์ (18 สัปดาห์) ตรวจ 2 ด่าน",
+      description: "รายงานความก้าวหน้ารายสัปดาห์ (ปวช. 18 สัปดาห์ / ปวส. 15 สัปดาห์)",
       sequence: 1,
       isSequentialPrerequisite: false,
       requiresTopicDefense: true,
@@ -198,7 +419,6 @@ async function main() {
     },
   });
 
-  // Appendix Tasks
   await prisma.deliverableTask.createMany({
     data: [
       {
@@ -206,6 +426,8 @@ async function main() {
         code: "APP_ABSTRACT_TH",
         title: "บทคัดย่อ (ภาษาไทย)",
         sequence: 1,
+        isSequentialPrerequisite: true,
+        prerequisiteTaskId: ch5.id,
         requiresTopicDefense: true,
         reviewTier: 2,
       },
@@ -214,6 +436,8 @@ async function main() {
         code: "APP_ABSTRACT_EN",
         title: "Abstract (English)",
         sequence: 2,
+        isSequentialPrerequisite: true,
+        prerequisiteTaskId: ch5.id,
         requiresTopicDefense: true,
         reviewTier: 2,
       },
@@ -222,6 +446,8 @@ async function main() {
         code: "APP_PREFACE",
         title: "คำนำและสารบัญ",
         sequence: 3,
+        isSequentialPrerequisite: true,
+        prerequisiteTaskId: ch5.id,
         requiresTopicDefense: true,
         reviewTier: 2,
       },
@@ -230,14 +456,18 @@ async function main() {
         code: "APP_BIBLIO",
         title: "บรรณานุกรม (Bibliography)",
         sequence: 4,
+        isSequentialPrerequisite: true,
+        prerequisiteTaskId: ch5.id,
         requiresTopicDefense: true,
         reviewTier: 2,
       },
       {
         categoryId: catAppendix.id,
         code: "APP_APPENDIX",
-        title: "ภาคผนวก (Appendix)",
+        title: "ภาคผนวก ก ข ค ง",
         sequence: 5,
+        isSequentialPrerequisite: true,
+        prerequisiteTaskId: ch5.id,
         requiresTopicDefense: true,
         reviewTier: 2,
       },
@@ -246,118 +476,30 @@ async function main() {
         code: "APP_VITA",
         title: "ประวัติผู้จัดทำ",
         sequence: 6,
+        isSequentialPrerequisite: true,
+        prerequisiteTaskId: ch5.id,
         requiresTopicDefense: true,
         reviewTier: 2,
       },
     ],
   });
 
-  console.log("👥 4. Seeding Users (Admin, Instructor, 4 Advisors, 8 Students)...");
-  // Admin
-  await prisma.user.create({
-    data: {
-      username: "admin",
-      password: "password123",
-      name: "นายสมศักดิ์ ผู้ดูแลระบบ",
-      role: "ADMIN",
-      email: "admin@university.ac.th",
-    },
-  });
-
-  // Course Instructor
-  const instructor = await prisma.user.create({
-    data: {
-      username: "instructor",
-      password: "password123",
-      name: "ผศ.ดร.วิโรจน์ เลิศปัญญา",
-      role: "INSTRUCTOR",
-      email: "wirote@university.ac.th",
-    },
-  });
-
-  // 4 Advisors
-  await prisma.user.createMany({
-    data: [
-      {
-        username: "advisor1",
-        password: "password123",
-        name: "รศ.ดร.กานต์ นพคุณ",
-        role: "ADVISOR",
-        email: "karn@university.ac.th",
-        expertise: "Internet of Things (IoT), Embedded Systems, Cloud Computing, Smart Hardware",
-        bio: "เชี่ยวชาญการประยุกต์ใช้เซนเซอร์ ฮาร์ดแวร์อัจฉริยะ และการเชื่อมต่อคลาวด์สำหรับอุตสาหกรรม",
-      },
-      {
-        username: "advisor2",
-        password: "password123",
-        name: "ผศ.ดร.ชิดชนก นภากาศ",
-        role: "ADVISOR",
-        email: "chidchanok@university.ac.th",
-        expertise: "Artificial Intelligence (AI), Computer Vision, Deep Learning, Image Processing",
-        bio: "วิจัยด้านโมเดลตรวจจับวัตถุ การวิเคราะห์ภาพถ่ายทางการเกษตรและการแพทย์ด้วยโครงข่ายประสาทเทียม",
-      },
-      {
-        username: "advisor3",
-        password: "password123",
-        name: "อาจารย์ ดร.ปิยะ สุขสม",
-        role: "ADVISOR",
-        email: "piya@university.ac.th",
-        expertise: "Fullstack Web & Mobile Development, DevOps, Microservices, Software Architecture",
-        bio: "เชี่ยวชาญสถาปัตยกรรมซอฟต์แวร์สมัยใหม่ Next.js, Node.js, Kubernetes และระบบกระจายงาน",
-      },
-      {
-        username: "advisor4",
-        password: "password123",
-        name: "ผศ.มนตรี พิทักษ์ธรรม",
-        role: "ADVISOR",
-        email: "montree@university.ac.th",
-        expertise: "Cybersecurity, Network Security, Blockchain, Cryptography",
-        bio: "เชี่ยวชาญการรักษาความปลอดภัยเครือข่าย การเข้ารหัสลับ และการพัฒนาแอปพลิเคชันบล็อกเชน",
-      },
-    ],
-  });
-
-  // 8 Students (All starting with NO groups!)
-  const studentData = [
-    { username: "65010001", name: "นายธนภัทร สุขสมบูรณ์", code: "65010001" },
-    { username: "65010002", name: "นางสาวกานดา นวลจันทร์", code: "65010002" },
-    { username: "65010003", name: "นายปรัชญา วิริยะ", code: "65010003" },
-    { username: "65010004", name: "นางสาวมินตรา โชคดี", code: "65010004" },
-    { username: "65010005", name: "นายวรเมธ คงเจริญ", code: "65010005" },
-    { username: "65010006", name: "นางสาวศิริพร บุญตา", code: "65010006" },
-    { username: "65010007", name: "นายชัยวัฒน์ เก่งกล้า", code: "65010007" },
-    { username: "65010008", name: "นางสาวณิชา รุ่งเรือง", code: "65010008" },
-  ];
-
-  for (const s of studentData) {
-    await prisma.user.create({
-      data: {
-        username: s.username,
-        password: "password123",
-        name: s.name,
-        role: "STUDENT",
-        studentCode: s.code,
-        email: `${s.username}@student.ac.th`,
-      },
-    });
-  }
-
   console.log("📢 5. Seeding Sample Announcements & Exam Schedule...");
   await prisma.announcement.createMany({
     data: [
       {
-        title: "ยินดีต้อนรับสู่ภาคเรียนที่ 1/2569 วิชาโครงงานนักศึกษา",
+        title: "ยินดีต้อนรับสู่ภาคเรียนที่ 1/2569 วิชาโครงงานนักศึกษา (ปวช. 18 สัปดาห์ / ปวส. 15 สัปดาห์)",
         content:
-          "ขอให้นักศึกษาทุกคนดำเนินการจัดตั้งกลุ่ม (เดี่ยวหรือกลุ่ม) และพิมพ์ร่างแบบฟอร์ม ทค.1 ไปพบอาจารย์ผู้เชี่ยวชาญตัวจริงเพื่อขอลายเซ็นยอมรับเป็นที่ปรึกษาก่อนยื่นในระบบ",
+          "ขอให้นักศึกษาจัดตั้งกลุ่ม (อยู่ในระดับชั้นเดียวกัน ข้ามสาขาได้) และเลือกอาจารย์ที่ปรึกษา (ไม่สามารถเลือกอาจารย์ประจำวิชาได้)",
         isPinned: true,
-        authorId: instructor.id,
+        authorId: instProg.id,
       },
       {
         title: "กำหนดการสอบนำเสนอหัวข้อโครงงาน (Topic Defense)",
         content:
-          "การสอบนำเสนอหัวข้อจะจัดขึ้นตามวันเวลาที่อาจารย์นัดหมายในตารางสอบ ขอให้นักศึกษาที่มีที่ปรึกษาแล้วเตรียมสไลด์นำเสนอ 10 นาที",
+          "การสอบนำเสนอหัวข้อจะดำเนินการตามโหมดนัดสอบของแต่ละสาขางาน ขอให้นักศึกษาติดตามในเมนู การสอบนำเสนอหัวข้อ",
         isPinned: false,
-        authorId: instructor.id,
+        authorId: instProg.id,
       },
     ],
   });
@@ -372,8 +514,8 @@ async function main() {
     },
   });
 
-  console.log("✨ Clean seed completed successfully! All students have ZERO groups.");
-  console.log("👉 You can now test group creation, solo/team, leaving group, advisor requests from step 1 completely fresh!");
+  console.log("✨ Clean seed completed successfully! All 8 students have ZERO groups.");
+  console.log("👉 Ready for fresh end-to-end testing across PVC (18w) & PVS (15w x 4 majors)!");
 }
 
 main()
@@ -384,4 +526,3 @@ main()
   .finally(async () => {
     await prisma.$disconnect();
   });
-

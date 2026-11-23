@@ -1,25 +1,45 @@
 import { getCurrentUser } from "@/lib/auth";
+import { getProgramLevelLabel, isSuperAdmin } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
-import { createTeacherAction, deleteUserAction } from "@/actions/adminUserActions";
-import { Users, UserPlus, Trash2, ShieldCheck, GraduationCap } from "lucide-react";
+import {
+  createTeacherAction,
+  deleteUserAction,
+  toggleDepartmentHeadAction,
+  updateCourseTrackConfigAction,
+} from "@/actions/adminUserActions";
+import { ServerActionForm } from "@/components/ServerActionForm";
+import { UserPlus, Trash2, ShieldCheck, GraduationCap, SlidersHorizontal } from "lucide-react";
 
 export default async function AdminTeachersPage() {
   const user = await getCurrentUser();
-  if (!user || user.role !== "ADMIN") {
+  if (!user || !isSuperAdmin(user)) {
     return <div className="p-8 text-center text-slate-500">เฉพาะผู้ดูแลระบบ (Admin) เท่านั้น</div>;
   }
 
-  const teachers = await prisma.user.findMany({
-    where: {
-      role: { in: ["ADVISOR", "INSTRUCTOR"] },
-    },
-    include: {
-      advisedGroups: {
-        where: { isLocked: true },
+  const [teachers, activeTracks] = await Promise.all([
+    prisma.user.findMany({
+      where: {
+        role: { in: ["ADVISOR", "INSTRUCTOR"] },
       },
-    },
-    orderBy: { role: "asc" },
-  });
+      include: {
+        advisedGroups: {
+          where: { isLocked: true },
+        },
+        instructedTracks: {
+          where: { term: { isActive: true } },
+        },
+      },
+      orderBy: [{ isDepartmentHead: "desc" }, { role: "asc" }, { name: "asc" }],
+    }),
+    prisma.courseTrack.findMany({
+      where: { term: { isActive: true } },
+      include: {
+        instructor: { select: { id: true, name: true, isDepartmentHead: true } },
+        _count: { select: { groups: true } },
+      },
+      orderBy: [{ level: "asc" }, { code: "asc" }],
+    }),
+  ]);
 
   return (
     <div className="space-y-6">
@@ -31,13 +51,106 @@ export default async function AdminTeachersPage() {
           </span>
         </div>
         <h2 className="text-2xl font-black text-slate-800 tracking-tight mt-0.5">
-          จัดการรายชื่ออาจารย์ผู้เชี่ยวชาญ & อาจารย์ประจำวิชา
+          จัดการรายชื่อคณาจารย์ • หัวหน้าแผนกวิชา • อาจารย์ประจำวิชา 5 สาขา
         </h2>
         <p className="text-xs text-slate-500 mt-1">
-          เพิ่ม/แก้ไขข้อมูลอาจารย์ผู้เชี่ยวชาญ (ที่ปรึกษา) และอาจารย์ประจำวิชา
+          รองรับความยืดหยุ่นเต็มรูปแบบ: แต่งตั้ง/สับเปลี่ยนหัวหน้าแผนกวิชา (ควบหรือไม่ควบประจำวิชาก็ได้) และกำหนดอาจารย์ประจำวิชาแยกตามสาขา
         </p>
       </div>
 
+      {/* SECTION 1: 5 CourseTracks Instructor & Scheduling Mode Configuration */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-4">
+        <div className="flex items-center gap-2 pb-3 border-b border-slate-100">
+          <SlidersHorizontal className="w-4 h-4 text-indigo-600" />
+          <div>
+            <h3 className="text-sm font-black text-slate-800">
+              ตั้งค่าอาจารย์ประจำวิชาและรูปแบบการนัดสอบของทั้ง 5 สาขา (CourseTrack Configuration)
+            </h3>
+            <p className="text-[11px] text-slate-500">
+              เมื่อเปลี่ยนตัวอาจารย์ประจำวิชา ระบบจะปรับสิทธิ์ให้อัตโนมัติ (หมายเหตุ: อาจารย์ที่กำลังเป็นที่ปรึกษากลุ่มอยู่จะไม่สามารถถูกตั้งเป็นประจำวิชาซ้อนทับได้)
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 text-xs">
+          {activeTracks.map((tr) => (
+            <ServerActionForm
+              key={tr.id}
+              action={updateCourseTrackConfigAction}
+              successMessage={`บันทึกการตั้งค่าสาขา ${tr.majorName} เรียบร้อยแล้ว`}
+              className="p-4 rounded-2xl border border-slate-200 bg-slate-50/60 space-y-3"
+            >
+              <input type="hidden" name="trackId" value={tr.id} />
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800">
+                  {getProgramLevelLabel(tr.level)} ({tr.totalWeeks} สัปดาห์)
+                </span>
+                <span className="text-[11px] font-bold text-slate-600">
+                  {tr._count.groups} กลุ่มโครงงาน
+                </span>
+              </div>
+
+              <h4 className="text-sm font-black text-slate-900">{tr.majorName}</h4>
+
+              <div>
+                <label
+                  htmlFor={`track-inst-${tr.id}`}
+                  className="block font-bold text-slate-700 mb-1"
+                >
+                  อาจารย์ประจำวิชาของสาขานี้:
+                </label>
+                <select
+                  id={`track-inst-${tr.id}`}
+                  name="instructorId"
+                  defaultValue={tr.instructorId || ""}
+                  aria-label={`อาจารย์ประจำวิชาของสาขา ${tr.majorName}`}
+                  className="w-full p-2 rounded-xl border border-slate-200 bg-white font-semibold"
+                >
+                  {teachers.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                      {t.isDepartmentHead ? " (หัวหน้าแผนก)" : ""}
+                      {t.advisedGroups.length > 0 ? ` [เป็นที่ปรึกษา ${t.advisedGroups.length} กลุ่ม]` : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor={`track-mode-${tr.id}`}
+                  className="block font-bold text-slate-700 mb-1"
+                >
+                  โหมดการนัดสอบนำเสนอหัวข้อ (ทค.1):
+                </label>
+                <select
+                  id={`track-mode-${tr.id}`}
+                  name="defenseSchedulingMode"
+                  defaultValue={tr.defenseSchedulingMode}
+                  aria-label={`โหมดการนัดสอบของสาขา ${tr.majorName}`}
+                  className="w-full p-2 rounded-xl border border-slate-200 bg-white"
+                >
+                  <option value="INSTRUCTOR_FIRST">
+                    อาจารย์ประจำวิชานัดหมายตารางสอบรอบแรกให้
+                  </option>
+                  <option value="STUDENT_BOOKING">
+                    นักศึกษาเชิญผู้เชี่ยวชาญและเสนอวันสอบเอง
+                  </option>
+                </select>
+              </div>
+
+              <button
+                type="submit"
+                className="w-full py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold shadow-2xs transition"
+              >
+                บันทึกการตั้งค่าสาขา {tr.majorName}
+              </button>
+            </ServerActionForm>
+          ))}
+        </div>
+      </div>
+
+      {/* SECTION 2: Add Teacher & Teachers Table */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left: Add Teacher Form (4 cols) */}
         <div className="lg:col-span-4 bg-white border border-slate-200 rounded-2xl p-6 shadow-sm">
@@ -46,39 +159,48 @@ export default async function AdminTeachersPage() {
             <span>เพิ่มอาจารย์ใหม่</span>
           </h3>
 
-          <form
-            action={async (fd) => {
-              "use server";
-              await createTeacherAction(fd);
-            }}
+          <ServerActionForm
+            action={createTeacherAction}
+            successMessage="เพิ่มข้อมูลอาจารย์เรียบร้อยแล้ว"
+            resetOnSuccess
             className="space-y-3 text-xs"
           >
             <div>
-              <label className="block font-bold text-slate-700 mb-1">บทบาทอาจารย์ *</label>
+              <label htmlFor="teacher-role" className="block font-bold text-slate-700 mb-1">
+                บทบาทเริ่มต้น *
+              </label>
               <select
+                id="teacher-role"
                 name="role"
                 required
-                className="w-full p-2.5 rounded-xl border border-slate-200"
+                aria-label="บทบาทเริ่มต้น"
+                className="w-full p-2.5 rounded-xl border border-slate-200 bg-white"
               >
-                <option value="ADVISOR">อาจารย์ผู้เชี่ยวชาญ (ที่ปรึกษาโครงงาน)</option>
+                <option value="ADVISOR">อาจารย์ที่ปรึกษา / กรรมการผู้เชี่ยวชาญ</option>
                 <option value="INSTRUCTOR">อาจารย์ประจำวิชา (Course Instructor)</option>
               </select>
             </div>
 
             <div>
-              <label className="block font-bold text-slate-700 mb-1">รหัสบัญชี/Username *</label>
+              <label htmlFor="teacher-username" className="block font-bold text-slate-700 mb-1">
+                รหัสบัญชี / Username *
+              </label>
               <input
+                id="teacher-username"
                 type="text"
                 name="username"
                 required
-                placeholder="เช่น advisor3 หรือ instructor2"
+                placeholder="เช่น teacher4 หรือ inst_new"
                 className="w-full p-2.5 rounded-xl border border-slate-200"
               />
             </div>
 
             <div>
-              <label className="block font-bold text-slate-700 mb-1">ชื่อ-นามสกุล (พร้อมคำนำหน้า) *</label>
+              <label htmlFor="teacher-name" className="block font-bold text-slate-700 mb-1">
+                ชื่อ-นามสกุล (พร้อมคำนำหน้า) *
+              </label>
               <input
+                id="teacher-name"
                 type="text"
                 name="name"
                 required
@@ -88,8 +210,11 @@ export default async function AdminTeachersPage() {
             </div>
 
             <div>
-              <label className="block font-bold text-slate-700 mb-1">ความเชี่ยวชาญ / สาขาที่ชำนาญ</label>
+              <label htmlFor="teacher-expertise" className="block font-bold text-slate-700 mb-1">
+                ความเชี่ยวชาญ / สาขาที่ชำนาญ
+              </label>
               <input
+                id="teacher-expertise"
                 type="text"
                 name="expertise"
                 placeholder="เช่น Web, Cloud, AI, Security"
@@ -97,9 +222,24 @@ export default async function AdminTeachersPage() {
               />
             </div>
 
-            <div>
-              <label className="block font-bold text-slate-700 mb-1">รหัสผ่านเริ่มต้น</label>
+            <div className="p-3 rounded-xl bg-violet-50 border border-violet-200 flex items-center gap-2">
               <input
+                type="checkbox"
+                name="isDepartmentHead"
+                id="isDepartmentHead"
+                className="rounded"
+              />
+              <label htmlFor="isDepartmentHead" className="font-bold text-violet-900 cursor-pointer">
+                ดำรงตำแหน่งหัวหน้าแผนกวิชาด้วย (ลงนาม ทค.1 ด่าน 3/3)
+              </label>
+            </div>
+
+            <div>
+              <label htmlFor="teacher-password" className="block font-bold text-slate-700 mb-1">
+                รหัสผ่านเริ่มต้น
+              </label>
+              <input
+                id="teacher-password"
                 type="password"
                 name="password"
                 defaultValue="password123"
@@ -113,7 +253,7 @@ export default async function AdminTeachersPage() {
             >
               บันทึกข้อมูลอาจารย์
             </button>
-          </form>
+          </ServerActionForm>
         </div>
 
         {/* Right: Teachers Table (8 cols) */}
@@ -129,11 +269,10 @@ export default async function AdminTeachersPage() {
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold uppercase tracking-wider">
                 <tr>
-                  <th className="p-3">ชื่อ-นามสกุล</th>
-                  <th className="p-3">บทบาท</th>
-                  <th className="p-3">ความเชี่ยวชาญ</th>
-                  <th className="p-3">โครงงานที่ดูแล</th>
-                  <th className="p-3 text-right">การจัดการ</th>
+                  <th className="p-3">ชื่อ-นามสกุล / Username</th>
+                  <th className="p-3">บทบาท & ตำแหน่ง</th>
+                  <th className="p-3">สาขาที่สอน / กลุ่มที่ดูแล</th>
+                  <th className="p-3 text-right">ปรับตำแหน่ง / จัดการ</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -141,41 +280,97 @@ export default async function AdminTeachersPage() {
                   <tr key={t.id} className="hover:bg-slate-50/50">
                     <td className="p-3">
                       <div className="font-bold text-slate-800">{t.name}</div>
-                      <div className="text-[10px] text-slate-400">{t.email}</div>
+                      <div className="text-[10px] text-slate-400">
+                        username: {t.username} • {t.email}
+                      </div>
                     </td>
                     <td className="p-3">
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                          t.role === "INSTRUCTOR"
-                            ? "bg-emerald-100 text-emerald-800"
-                            : "bg-purple-100 text-purple-800"
-                        }`}
-                      >
-                        {t.role === "INSTRUCTOR" ? "อาจารย์ประจำวิชา" : "อาจารย์ผู้เชี่ยวชาญ"}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            t.role === "INSTRUCTOR"
+                              ? "bg-emerald-100 text-emerald-800"
+                              : "bg-purple-100 text-purple-800"
+                          }`}
+                        >
+                          {t.role === "INSTRUCTOR"
+                            ? "อาจารย์ประจำวิชา"
+                            : "ที่ปรึกษา / ผู้เชี่ยวชาญ"}
+                        </span>
+                        {t.isDepartmentHead && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-violet-100 text-violet-800 border border-violet-200 flex items-center gap-1">
+                            <ShieldCheck className="w-3 h-3" />
+                            หัวหน้าแผนกวิชา
+                          </span>
+                        )}
+                      </div>
                     </td>
-                    <td className="p-3 text-slate-600 max-w-xs truncate">
-                      {t.expertise || "-"}
-                    </td>
-                    <td className="p-3 text-slate-700 font-bold">
-                      {t.role === "ADVISOR" ? `${t.advisedGroups.length} กลุ่ม` : "ทุกกลุ่ม"}
+                    <td className="p-3 text-slate-700">
+                      {t.role === "INSTRUCTOR" ? (
+                        t.instructedTracks.length > 0 ? (
+                          <div className="space-y-0.5">
+                            {t.instructedTracks.map((tr) => (
+                              <span
+                                key={tr.id}
+                                className="block text-[11px] font-bold text-emerald-800"
+                              >
+                                • {getProgramLevelLabel(tr.level)} {tr.majorName} ({tr.totalWeeks}w)
+                              </span>
+                            ))}
+                          </div>
+                        ) : (
+                          <span className="text-[11px] text-slate-400">ยังไม่ได้ผูกสาขาที่สอน</span>
+                        )
+                      ) : (
+                        <div>
+                          <span className="font-bold text-purple-800">
+                            ที่ปรึกษา {t.advisedGroups.length} กลุ่ม
+                          </span>
+                          {t.expertise && (
+                            <span className="block text-[10px] text-slate-400 truncate max-w-[200px]">
+                              {t.expertise}
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </td>
                     <td className="p-3 text-right">
-                      <form
-                        action={async () => {
-                          "use server";
-                          await deleteUserAction(t.id);
-                        }}
-                        className="inline"
-                      >
-                        <button
-                          type="submit"
-                          title="ลบอาจารย์"
-                          className="p-1.5 text-slate-400 hover:text-rose-600 rounded hover:bg-rose-50"
+                      <div className="inline-flex items-center gap-1.5">
+                        <form
+                          action={async () => {
+                            "use server";
+                            await toggleDepartmentHeadAction(t.id);
+                          }}
+                          className="inline"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </form>
+                          <button
+                            type="submit"
+                            className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border transition ${
+                              t.isDepartmentHead
+                                ? "bg-violet-50 text-violet-700 border-violet-200 hover:bg-violet-100"
+                                : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+                            }`}
+                          >
+                            {t.isDepartmentHead ? "ถอนหัวหน้าแผนก" : "ตั้งเป็นหัวหน้าแผนก"}
+                          </button>
+                        </form>
+
+                        <form
+                          action={async () => {
+                            "use server";
+                            await deleteUserAction(t.id);
+                          }}
+                          className="inline"
+                        >
+                          <button
+                            type="submit"
+                            title="ลบอาจารย์"
+                            className="p-1.5 text-slate-400 hover:text-rose-600 rounded hover:bg-rose-50"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </form>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -187,4 +382,3 @@ export default async function AdminTeachersPage() {
     </div>
   );
 }
-

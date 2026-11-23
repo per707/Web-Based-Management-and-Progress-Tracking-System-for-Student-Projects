@@ -19,6 +19,8 @@ interface Tk2ClientViewProps {
   groupId: string;
   userRole: string;
   isDefensePassed: boolean;
+  totalWeeks?: number;
+  trackLabel?: string;
   schedules: any[];
   submissionsByWeek: Record<number, any>;
 }
@@ -28,6 +30,8 @@ export function Tk2ClientView({
   groupId,
   userRole,
   isDefensePassed,
+  totalWeeks = 18,
+  trackLabel = "",
   schedules,
   submissionsByWeek,
 }: Tk2ClientViewProps) {
@@ -45,6 +49,7 @@ export function Tk2ClientView({
     currentActiveSchedule?.weekNumber || 1
   );
 
+  const effectiveTotalWeeks = schedules.length > 0 ? schedules.length : totalWeeks;
   const selectedSchedule = schedules.find((s) => s.weekNumber === selectedWeek);
   const currentSubmission = submissionsByWeek[selectedWeek] || null;
 
@@ -52,7 +57,7 @@ export function Tk2ClientView({
   const approvedCount = Object.values(submissionsByWeek).filter(
     (s: any) => s.status === "APPROVED"
   ).length;
-  const progressPercent = Math.round((approvedCount / 18) * 100);
+  const progressPercent = Math.round((approvedCount / Math.max(1, effectiveTotalWeeks)) * 100);
 
   // Check week availability
   const isWeekCurrent = selectedSchedule?.weekNumber === currentActiveSchedule?.weekNumber;
@@ -82,14 +87,21 @@ export function Tk2ClientView({
       <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-4 mb-4">
           <div>
-            <span className="text-xs font-bold text-blue-600 uppercase tracking-wider">
-              แบบฟอร์ม ทค.2
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-bold text-blue-600 uppercase tracking-wider">
+                แบบฟอร์ม ทค.2
+              </span>
+              {trackLabel && (
+                <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200">
+                  {trackLabel}
+                </span>
+              )}
+            </div>
             <h2 className="text-2xl font-black text-slate-800 tracking-tight mt-0.5">
-              รายงานความก้าวหน้ารายสัปดาห์ (18 สัปดาห์)
+              รายงานความก้าวหน้ารายสัปดาห์ ({effectiveTotalWeeks} สัปดาห์)
             </h2>
             <p className="text-xs text-slate-500 mt-1">
-              ส่งได้เฉพาะสัปดาห์ปัจจุบัน และเลยเวลากำหนดจะปิดรับทันที (ระบบตรวจ 2 ด่าน)
+              ส่งได้เฉพาะสัปดาห์ปัจจุบัน และปิดรับเมื่อครบกำหนดเวลา (กระบวนการพิจารณา 2 ลำดับขั้น: ที่ปรึกษา → ประจำวิชา)
             </p>
           </div>
 
@@ -99,7 +111,7 @@ export function Tk2ClientView({
             <div className="text-2xl font-black text-indigo-700">
               {progressPercent}%{" "}
               <span className="text-xs font-normal text-slate-500">
-                ({approvedCount}/18 สัปดาห์)
+                ({approvedCount}/{effectiveTotalWeeks} สัปดาห์)
               </span>
             </div>
           </div>
@@ -156,33 +168,74 @@ export function Tk2ClientView({
           )}
         </div>
 
-        {/* Horizontal Quick Week Pills (Scrollable) */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 mt-4 scrollbar-thin">
-          {schedules.map((s) => {
-            const isSelected = s.weekNumber === selectedWeek;
-            const isCur = s.weekNumber === currentActiveSchedule?.weekNumber;
-            const sub = submissionsByWeek[s.weekNumber];
-            const isApp = sub?.status === "APPROVED";
+        {/* Academic Semester Progress Matrix (18 Weeks Grouped by Phase) */}
+        <div className="mt-5 pt-4 border-t border-slate-100">
+          <div className="flex items-center justify-between mb-2.5">
+            <span className="text-xs font-bold text-slate-700">
+              ผังการส่งรายงาน {effectiveTotalWeeks} สัปดาห์ (Semester Schedule Grid):
+            </span>
+            <div className="flex items-center gap-3 text-[11px] text-slate-500">
+              <span className="flex items-center gap-1">
+                <span className="w-2 h-2 rounded-full bg-emerald-500" /> ผ่านแล้ว
+              </span>
+              <span className="flex items-center gap-1">
+                <span className="w-2 h-2 rounded-full bg-amber-500" /> สัปดาห์นี้
+              </span>
+              <span className="flex items-center gap-1">
+                <span className="w-2 h-2 rounded-full bg-slate-300" /> ยังไม่ถึง
+              </span>
+            </div>
+          </div>
 
-            return (
-              <button
-                key={s.id}
-                onClick={() => setSelectedWeek(s.weekNumber)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold shrink-0 transition-all ${
-                  isSelected
-                    ? "bg-indigo-600 text-white shadow-sm"
-                    : isApp
-                    ? "bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100"
-                    : isCur
-                    ? "bg-amber-100 text-amber-900 border border-amber-300"
-                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-                }`}
-              >
-                สัปดาห์ {s.weekNumber}
-                {isApp && " ✓"}
-              </button>
-            );
-          })}
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 lg:grid-cols-9 gap-2">
+            {schedules.map((s) => {
+              const isSelected = s.weekNumber === selectedWeek;
+              const isCur = s.weekNumber === currentActiveSchedule?.weekNumber;
+              const sub = submissionsByWeek[s.weekNumber];
+              const isApp = sub?.status === "APPROVED";
+              const isWaiting =
+                sub?.status === "SUBMITTED_TIER1" || sub?.status === "SUBMITTED_TIER2";
+              const isPastWeek = isPast(new Date(s.endDate));
+
+              let statusStyles = "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100";
+              let badgeText = "";
+
+              if (isApp) {
+                statusStyles = "bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100";
+                badgeText = "✓ ผ่าน";
+              } else if (isWaiting) {
+                statusStyles = "bg-purple-50 text-purple-800 border-purple-200 hover:bg-purple-100";
+                badgeText = "รอตรวจ";
+              } else if (isCur) {
+                statusStyles = "bg-amber-50 text-amber-900 border-amber-300 ring-2 ring-amber-200";
+                badgeText = "🔥 สัปดาห์นี้";
+              } else if (isPastWeek && !sub) {
+                statusStyles = "bg-rose-50 text-rose-700 border-rose-200";
+                badgeText = "ขาดส่ง";
+              }
+
+              if (isSelected) {
+                statusStyles = "bg-indigo-600 text-white border-indigo-700 ring-2 ring-indigo-300 shadow-sm";
+              }
+
+              return (
+                <button
+                  key={s.id}
+                  onClick={() => setSelectedWeek(s.weekNumber)}
+                  className={`p-2 rounded-xl text-center border transition-all ${statusStyles}`}
+                >
+                  <div className="text-[11px] font-bold">สัปดาห์ {s.weekNumber}</div>
+                  <div
+                    className={`text-[9px] font-semibold mt-0.5 truncate ${
+                      isSelected ? "text-indigo-100" : ""
+                    }`}
+                  >
+                    {badgeText || `${new Date(s.startDate).getDate()}/${new Date(s.startDate).getMonth() + 1}`}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 

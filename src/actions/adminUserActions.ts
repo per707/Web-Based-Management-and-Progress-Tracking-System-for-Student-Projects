@@ -1,20 +1,26 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { revalidatePath, revalidateTag } from "next/cache";
 import { getCurrentUser } from "@/lib/auth";
+import { isSuperAdmin } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
+import { hashPassword } from "@/lib/session";
 
 export async function createStudentAction(formData: FormData) {
   const user = await getCurrentUser();
-  if (!user || user.role !== "ADMIN") {
+  if (!user || !isSuperAdmin(user)) {
     return { error: "เฉพาะผู้ดูแลระบบ (Admin) เท่านั้นที่มีสิทธิ์จัดการรายชื่อผู้ใช้" };
   }
 
   const studentCode = (formData.get("studentCode") as string)?.trim();
   const name = (formData.get("name") as string)?.trim();
-  const department = (formData.get("department") as string)?.trim() || "วิทยาการคอมพิวเตอร์และเทคโนโลยีสารสนเทศ";
-  const email = (formData.get("email") as string)?.trim() || `${studentCode}@student.ac.th`;
-  const password = (formData.get("password") as string)?.trim() || "123456";
+  const programLevel = ((formData.get("programLevel") as string) || "PVS").trim();
+  const rawMajorCode = ((formData.get("majorCode") as string) || "PVS_PROG").trim();
+  const majorCode = programLevel === "PVC" ? "PVC_ALL" : rawMajorCode;
+  const department =
+    (formData.get("department") as string)?.trim() || "แผนกวิชาเทคโนโลยีคอมพิวเตอร์";
+  const email = (formData.get("email") as string)?.trim() || `${studentCode}@student.college.ac.th`;
+  const rawPassword = (formData.get("password") as string)?.trim() || "password123";
 
   if (!studentCode || !name) {
     return { error: "กรุณาระบุรหัสนักศึกษาและชื่อ-นามสกุล" };
@@ -30,35 +36,45 @@ export async function createStudentAction(formData: FormData) {
     return { error: `มีรหัสนักศึกษา ${studentCode} ในระบบแล้ว` };
   }
 
+  const hashedPassword = await hashPassword(rawPassword);
+
   await prisma.user.create({
     data: {
       username: studentCode,
-      password,
+      password: hashedPassword,
       name,
       role: "STUDENT",
       studentCode,
+      programLevel,
+      majorCode,
       department,
       email,
     },
   });
 
+  try {
+    revalidateTag("demo-users");
+  } catch {}
   revalidatePath("/", "layout");
   return { success: true };
 }
 
 export async function createTeacherAction(formData: FormData) {
   const user = await getCurrentUser();
-  if (!user || user.role !== "ADMIN") {
+  if (!user || !isSuperAdmin(user)) {
     return { error: "เฉพาะผู้ดูแลระบบ (Admin) เท่านั้นที่มีสิทธิ์จัดการรายชื่ออาจารย์" };
   }
 
   const username = (formData.get("username") as string)?.trim();
   const name = (formData.get("name") as string)?.trim();
   const role = (formData.get("role") as string) || "ADVISOR"; // "ADVISOR" or "INSTRUCTOR"
-  const email = (formData.get("email") as string)?.trim() || `${username}@university.ac.th`;
-  const department = (formData.get("department") as string)?.trim() || "วิทยาการคอมพิวเตอร์และเทคโนโลยีสารสนเทศ";
+  const isDepartmentHead =
+    formData.get("isDepartmentHead") === "true" || formData.get("isDepartmentHead") === "on";
+  const email = (formData.get("email") as string)?.trim() || `${username}@college.ac.th`;
+  const department =
+    (formData.get("department") as string)?.trim() || "แผนกวิชาเทคโนโลยีคอมพิวเตอร์";
   const expertise = (formData.get("expertise") as string)?.trim() || null;
-  const password = (formData.get("password") as string)?.trim() || "123456";
+  const rawPassword = (formData.get("password") as string)?.trim() || "password123";
 
   if (!username || !name) {
     return { error: "กรุณาระบุรหัสบัญชีอาจารย์และชื่อ-นามสกุล" };
@@ -72,25 +88,135 @@ export async function createTeacherAction(formData: FormData) {
     return { error: `มีชื่อผู้ใช้ ${username} ในระบบแล้ว` };
   }
 
+  const hashedPassword = await hashPassword(rawPassword);
+
   await prisma.user.create({
     data: {
       username,
-      password,
+      password: hashedPassword,
       name,
       role,
+      isDepartmentHead,
       department,
       email,
       expertise,
     },
   });
 
+  try {
+    revalidateTag("demo-users");
+  } catch {}
+  revalidatePath("/", "layout");
+  return { success: true };
+}
+
+export async function toggleDepartmentHeadAction(targetUserId: string) {
+  const user = await getCurrentUser();
+  if (!user || !isSuperAdmin(user)) {
+    return { error: "เฉพาะผู้ดูแลระบบเท่านั้นที่มีสิทธิ์ปรับตำแหน่งหัวหน้าแผนกวิชา" };
+  }
+
+  const target = await prisma.user.findUnique({
+    where: { id: targetUserId },
+    select: { id: true, role: true, isDepartmentHead: true },
+  });
+
+  if (!target || target.role === "STUDENT") {
+    return { error: "ไม่พบข้อมูลคณาจารย์ที่ต้องการปรับตำแหน่ง" };
+  }
+
+  await prisma.user.update({
+    where: { id: targetUserId },
+    data: { isDepartmentHead: !target.isDepartmentHead },
+  });
+
+  try {
+    revalidateTag("demo-users");
+  } catch {}
+  revalidatePath("/", "layout");
+  return { success: true };
+}
+
+export async function updateCourseTrackConfigAction(formData: FormData) {
+  const user = await getCurrentUser();
+  if (!user || !isSuperAdmin(user)) {
+    return { error: "เฉพาะผู้ดูแลระบบเท่านั้นที่มีสิทธิ์ตั้งค่าอาจารย์ประจำวิชาและโหมดนัดสอบของสาขา" };
+  }
+
+  const trackId = (formData.get("trackId") as string)?.trim();
+  const instructorId = (formData.get("instructorId") as string)?.trim() || null;
+  const defenseSchedulingMode =
+    ((formData.get("defenseSchedulingMode") as string) || "STUDENT_BOOKING").trim();
+
+  if (!trackId) {
+    return { error: "ไม่พบข้อมูลสาขางาน (CourseTrack)" };
+  }
+
+  const track = await prisma.courseTrack.findUnique({
+    where: { id: trackId },
+    select: { id: true, instructorId: true },
+  });
+  if (!track) {
+    return { error: "ไม่พบสาขางานที่ระบุ" };
+  }
+
+  // If assigning a new instructor, ensure they do not currently hold active advised groups
+  if (instructorId && instructorId !== track.instructorId) {
+    const teacher = await prisma.user.findUnique({
+      where: { id: instructorId },
+      include: {
+        advisedGroups: { where: { isLocked: true }, select: { id: true } },
+      },
+    });
+    if (!teacher || teacher.role === "STUDENT") {
+      return { error: "ไม่พบข้อมูลอาจารย์ที่เลือก" };
+    }
+    if (teacher.advisedGroups.length > 0) {
+      return {
+        error: `ไม่สามารถตั้ง ${teacher.name} เป็นอาจารย์ประจำวิชาได้ เนื่องจากกำลังเป็นที่ปรึกษาโครงงานอยู่ ${teacher.advisedGroups.length} กลุ่ม (ตามกฎอาจารย์ประจำวิชาห้ามเป็นที่ปรึกษา)`,
+      };
+    }
+
+    await prisma.user.update({
+      where: { id: instructorId },
+      data: { role: "INSTRUCTOR" },
+    });
+  }
+
+  const previousInstructorId = track.instructorId;
+
+  await prisma.courseTrack.update({
+    where: { id: trackId },
+    data: {
+      instructorId,
+      defenseSchedulingMode:
+        defenseSchedulingMode === "INSTRUCTOR_FIRST" ? "INSTRUCTOR_FIRST" : "STUDENT_BOOKING",
+    },
+  });
+
+  // If previous instructor no longer teaches any active track, convert role back to ADVISOR so they can advise groups
+  if (previousInstructorId && previousInstructorId !== instructorId) {
+    const remainingTracks = await prisma.courseTrack.count({
+      where: { instructorId: previousInstructorId, term: { isActive: true } },
+    });
+    if (remainingTracks === 0) {
+      await prisma.user.update({
+        where: { id: previousInstructorId },
+        data: { role: "ADVISOR" },
+      });
+    }
+  }
+
+  try {
+    revalidateTag("demo-users");
+  } catch {}
   revalidatePath("/", "layout");
   return { success: true };
 }
 
 export async function deleteUserAction(userId: string) {
   const user = await getCurrentUser();
-  if (!user || user.role !== "ADMIN") {
+  if (!user || !isSuperAdmin(user)) {
     return { error: "เฉพาะผู้ดูแลระบบ (Admin) เท่านั้นที่มีสิทธิ์ลบผู้ใช้" };
   }
 
@@ -102,6 +228,9 @@ export async function deleteUserAction(userId: string) {
     await prisma.user.delete({
       where: { id: userId },
     });
+    try {
+      revalidateTag("demo-users");
+    } catch {}
     revalidatePath("/", "layout");
     return { success: true };
   } catch (err: any) {
@@ -113,4 +242,3 @@ export async function deleteUserAction(userId: string) {
     return { error: "เกิดข้อผิดพลาดในการลบผู้ใช้: " + (err.message || "Unknown error") };
   }
 }
-

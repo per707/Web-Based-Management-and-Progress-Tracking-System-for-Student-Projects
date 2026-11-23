@@ -67,7 +67,7 @@ export function ReviewCard({ submission, currentTier }: ReviewCardProps) {
 
         <div className="text-right">
           <span className="inline-block px-3 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200">
-            {currentTier === 1 ? "รอตรวจด่าน 1 (ที่ปรึกษา)" : "รอตรวจด่าน 2 (อาจารย์ประจำวิชา)"}
+            {currentTier === 1 ? "รออาจารย์ที่ปรึกษาพิจารณา" : "รออาจารย์ประจำวิชาอนุมัติ"}
           </span>
         </div>
       </div>
@@ -93,7 +93,7 @@ export function ReviewCard({ submission, currentTier }: ReviewCardProps) {
                   เมื่อ: {new Date(submission.submittedAt).toLocaleString("th-TH")}
                 </span>
                 {submission.fileSize ? (
-                  <span className="text-[11px] text-slate-400">
+                  <span className="text-xs text-slate-500 font-medium">
                     ({(submission.fileSize / 1024 / 1024).toFixed(2)} MB)
                   </span>
                 ) : null}
@@ -106,7 +106,7 @@ export function ReviewCard({ submission, currentTier }: ReviewCardProps) {
             <button
               type="button"
               onClick={() => setIsPreviewOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 transition-colors shadow-2xs cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 transition-colors shadow-2xs cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-1"
               title="เปิดดูตัวอย่างเอกสาร"
             >
               <Eye className="w-3.5 h-3.5" />
@@ -115,7 +115,7 @@ export function ReviewCard({ submission, currentTier }: ReviewCardProps) {
             <a
               href={submission.filePath}
               download={submission.fileName || "submission-file"}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 transition-colors shadow-2xs"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 transition-colors shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400 focus-visible:ring-offset-1"
               title="ดาวน์โหลดไฟล์ลงเครื่อง"
             >
               <Download className="w-3.5 h-3.5" />
@@ -138,17 +138,16 @@ export function ReviewCard({ submission, currentTier }: ReviewCardProps) {
                 setAction("APPROVE");
                 setErrorMsg(null);
               }}
-              className={`p-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition ${
-                action === "APPROVE"
+              className={`p-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-1 ${action === "APPROVE"
                   ? "bg-emerald-50 border-emerald-500 text-emerald-800 ring-2 ring-emerald-500/20 shadow-xs"
                   : "bg-white border-slate-200 text-slate-600 hover:bg-slate-50"
-              }`}
+                }`}
             >
               <CheckCircle className="w-4 h-4 text-emerald-600" />
               <span>
                 {currentTier === 1
-                  ? "อนุมัติ (ส่งต่อเข้าคิวด่าน 2)"
-                  : "อนุมัติผ่านสมบูรณ์ (ปลดล็อกบทถัดไป)"}
+                  ? "เห็นชอบ (ส่งให้อาจารย์ประจำวิชาอนุมัติ)"
+                  : "อนุมัติผลสมบูรณ์ (อนุมัติผ่านบท)"}
               </span>
             </button>
 
@@ -158,14 +157,13 @@ export function ReviewCard({ submission, currentTier }: ReviewCardProps) {
                 setAction("REQUEST_CHANGES");
                 setErrorMsg(null);
               }}
-              className={`p-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition ${
-                action === "REQUEST_CHANGES"
+              className={`p-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:ring-offset-1 ${action === "REQUEST_CHANGES"
                   ? "bg-rose-50 border-rose-500 text-rose-800 ring-2 ring-rose-500/20 shadow-xs"
                   : "bg-white border-slate-200 text-slate-600 hover:bg-slate-50"
-              }`}
+                }`}
             >
               <XCircle className="w-4 h-4 text-rose-600" />
-              <span>สั่งให้แก้ไข (ตีกลับให้นักศึกษา)</span>
+              <span>ส่งกลับให้ปรับปรุงแก้ไข (ส่งคืนนักศึกษา)</span>
             </button>
           </div>
         </div>
@@ -175,15 +173,44 @@ export function ReviewCard({ submission, currentTier }: ReviewCardProps) {
             {action === "APPROVE" ? (
               <span className="flex items-center gap-1.5 text-slate-700">
                 <span>คำแนะนำเพิ่มเติมสำหรับนักศึกษา</span>
-                <span className="text-slate-400 font-normal text-[11px]">(ไม่บังคับ สามารถเว้นว่างได้):</span>
+                <span className="text-slate-500 font-normal text-xs">(ไม่บังคับ สามารถเว้นว่างได้):</span>
               </span>
             ) : (
               <span className="flex items-center gap-1.5 text-rose-700">
                 <span>จุดที่ต้องปรับปรุงแก้ไข</span>
-                <span className="text-rose-600 font-bold text-[11px]">*จำเป็นต้องระบุ:</span>
+                <span className="text-rose-600 font-bold text-xs">*จำเป็นต้องระบุ:</span>
               </span>
             )}
           </label>
+          {action === "REQUEST_CHANGES" && (
+            <div className="mb-2">
+              <span className="text-[11px] font-semibold text-slate-500 block mb-1.5">
+                ข้อเสนอแนะด่วน (คลิกเพื่อใส่ข้อความ):
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  "จัดรูปแบบสารบัญและระยะขอบกระดาษตามคู่มือ",
+                  "เพิ่มเอกสารอ้างอิงและบรรณานุกรมตามมาตรฐาน",
+                  "ปรับเขียนบทที่มาและความสำคัญให้ตรงวัตถุประสงค์",
+                  "ระบุขอบเขตระบบและวิธีการทดสอบให้ชัดเจนยิ่งขึ้น",
+                  "แก้ไขคำผิดและหลักไวยากรณ์ในเนื้อหา",
+                ].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => {
+                      setComment((prev) => (prev ? `${prev}\n• ${preset}` : `• ${preset}`));
+                      if (errorMsg) setErrorMsg(null);
+                    }}
+                    className="text-[11px] px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition-colors"
+                  >
+                    + {preset}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           <textarea
             value={comment}
             onChange={(e) => {
@@ -196,14 +223,13 @@ export function ReviewCard({ submission, currentTier }: ReviewCardProps) {
                 ? "ระบุคำชมหรือข้อแนะนำสำหรับบทถัดไป (เว้นว่างได้ ระบบจะบันทึก 'ผ่านการอนุมัติตามเกณฑ์มาตรฐาน' ให้อัตโนมัติ)..."
                 : "ระบุข้อแนะนำและจุดที่ต้องปรับปรุงแก้ไขอย่างชัดเจน เพื่อให้นักศึกษานำไปแก้ไขในเล่มรายงาน..."
             }
-            className={`w-full text-xs p-3 rounded-xl border focus:outline-none focus:ring-2 transition ${
-              action === "APPROVE"
-                ? "border-slate-200 focus:ring-emerald-500/30 focus:border-emerald-500"
-                : "border-rose-300 focus:ring-rose-500/30 focus:border-rose-500 bg-rose-50/20"
-            }`}
+            className={`w-full text-xs p-3 rounded-xl border focus:outline-none focus-visible:ring-2 transition ${action === "APPROVE"
+                ? "border-slate-200 focus-visible:ring-emerald-500/30 focus-visible:border-emerald-500"
+                : "border-rose-300 focus-visible:ring-rose-500/30 focus-visible:border-rose-500 bg-rose-50/20"
+              }`}
           />
           {action === "APPROVE" && !comment.trim() && (
-            <p className="text-[11px] text-slate-400 mt-1 italic">
+            <p className="text-xs text-slate-500 mt-1 italic">
               ℹ️ หากไม่พิมพ์ข้อความ ระบบจะบันทึกข้อความมาตรฐาน &quot;ผ่านการอนุมัติตามเกณฑ์มาตรฐาน&quot; ลงใน Sticky Feedback ให้อัตโนมัติ
             </p>
           )}
@@ -220,11 +246,10 @@ export function ReviewCard({ submission, currentTier }: ReviewCardProps) {
           <button
             type="submit"
             disabled={isPending}
-            className={`px-5 py-2 rounded-xl text-xs font-bold text-white flex items-center gap-1.5 shadow-sm transition ${
-              action === "APPROVE"
-                ? "bg-emerald-600 hover:bg-emerald-700"
-                : "bg-rose-600 hover:bg-rose-700"
-            }`}
+            className={`px-5 py-2.5 rounded-xl text-xs font-bold text-white flex items-center gap-1.5 shadow-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 active:scale-[0.98] ${action === "APPROVE"
+                ? "bg-emerald-600 hover:bg-emerald-700 focus-visible:ring-emerald-600"
+                : "bg-rose-600 hover:bg-rose-700 focus-visible:ring-rose-600"
+              }`}
           >
             <Send className="w-3.5 h-3.5" />
             <span>{isPending ? "กำลังบันทึกผล..." : "ยืนยันผลการตรวจ"}</span>
@@ -281,7 +306,7 @@ export function ReviewCard({ submission, currentTier }: ReviewCardProps) {
             {/* Modal Body */}
             <div className="flex-1 p-4 bg-slate-100 overflow-auto flex items-center justify-center min-h-[420px]">
               {submission.filePath.toLowerCase().endsWith(".pdf") ||
-              submission.fileName?.toLowerCase().endsWith(".pdf") ? (
+                submission.fileName?.toLowerCase().endsWith(".pdf") ? (
                 <iframe
                   src={submission.filePath}
                   className="w-full h-[70vh] rounded-xl bg-white border border-slate-200 shadow-inner"

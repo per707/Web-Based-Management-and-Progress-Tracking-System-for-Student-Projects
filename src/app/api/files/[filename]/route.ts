@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
+import { isDepartmentHeadUser, isSuperAdmin } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
-import { supabaseAdmin, SUBMISSIONS_BUCKET } from "@/lib/supabase";
+import { supabaseAdmin, SUBMISSIONS_BUCKET, isLocalStorageDriver } from "@/lib/supabase";
 import fs from "node:fs/promises";
 import path from "node:path";
 
@@ -36,33 +37,71 @@ export async function GET(
     });
   }
 
-  // 2. Database Lookup: find which project group owns this submission
-  const submission = await prisma.submission.findFirst({
-    where: {
-      OR: [
-        { filePath: `/api/files/${safeFilename}` },
-        { filePath: `/uploads/${safeFilename}` },
-        { filePath: { contains: safeFilename } },
-      ],
-    },
-    include: {
-      group: {
-        include: {
-          members: true,
+  // 2. Database Lookup: find which project group owns this submission OR topicDefense document
+  const safePath = `/api/files/${safeFilename}`;
+  const [submission, defenseRecord] = await Promise.all([
+    prisma.submission.findFirst({
+      where: {
+        OR: [
+          { filePath: safePath },
+          { filePath: `/uploads/${safeFilename}` },
+          { filePath: { contains: safeFilename } },
+        ],
+      },
+      select: {
+        id: true,
+        fileName: true,
+        filePath: true,
+        group: {
+          select: {
+            advisorId: true,
+            members: { select: { userId: true } },
+            track: { select: { instructorId: true } },
+          },
         },
       },
-    },
-  });
+    }),
+    prisma.topicDefense.findFirst({
+      where: {
+        OR: [
+          { tk1FileUrl: safePath },
+          { presentationUrl: safePath },
+          { conditionFile: safePath },
+        ],
+      },
+      select: {
+        id: true,
+        expertId: true,
+        tk1FileName: true,
+        group: {
+          select: {
+            advisorId: true,
+            members: { select: { userId: true } },
+            track: { select: { instructorId: true } },
+          },
+        },
+      },
+    }),
+  ]);
 
   // 3. Authorization Check (Role-Based Access Control)
-  if (submission) {
-    const isStudentInGroup = submission.group.members.some(
+  const ownedGroup = submission?.group || defenseRecord?.group;
+  if (ownedGroup) {
+    const isStudentInGroup = ownedGroup.members.some(
       (m: any) => m.userId === user.id
     );
-    const isAdvisorOfGroup = submission.group.advisorId === user.id;
-    const isInstructorOrAdmin = user.role === "INSTRUCTOR" || user.role === "ADMIN";
+    const isAdvisorOfGroup = ownedGroup.advisorId === user.id;
+    const isInvitedExpert = defenseRecord?.expertId === user.id;
+    const isTrackInstructor = ownedGroup.track?.instructorId === user.id;
+    const isHeadOrAdmin = isDepartmentHeadUser(user) || isSuperAdmin(user);
 
-    if (!isStudentInGroup && !isAdvisorOfGroup && !isInstructorOrAdmin) {
+    if (
+      !isStudentInGroup &&
+      !isAdvisorOfGroup &&
+      !isInvitedExpert &&
+      !isTrackInstructor &&
+      !isHeadOrAdmin
+    ) {
       return new NextResponse(
         "Forbidden: ท่านไม่มีสิทธิ์เข้าถึงหรือดาวน์โหลดเอกสารของกลุ่มโครงงานนี้",
         {
@@ -73,7 +112,7 @@ export async function GET(
     }
   } else {
     // If not in DB, only instructors or admins can access legacy/sample files
-    if (user.role !== "INSTRUCTOR" && user.role !== "ADMIN" && user.role !== "ADVISOR") {
+    if (user.role !== "INSTRUCTOR" && !isSuperAdmin(user) && user.role !== "ADVISOR") {
       return new NextResponse("Forbidden: ไม่พบสิทธิ์ในการเข้าถึงไฟล์นี้", {
         status: 403,
         headers: { "Content-Type": "text/plain; charset=utf-8" },
@@ -81,20 +120,22 @@ export async function GET(
     }
   }
 
-  // 4. File Resolution: First look in Supabase Cloud Storage (submissions bucket)
+  // 4. File Resolution: Look in Supabase Cloud Storage unless running on local storage driver
   let fileBuffer: Buffer | null = null;
 
-  try {
-    const { data: fileBlob, error: downloadError } = await supabaseAdmin.storage
-      .from(SUBMISSIONS_BUCKET)
-      .download(safeFilename);
+  if (!isLocalStorageDriver()) {
+    try {
+      const { data: fileBlob, error: downloadError } = await supabaseAdmin.storage
+        .from(SUBMISSIONS_BUCKET)
+        .download(safeFilename);
 
-    if (fileBlob && !downloadError) {
-      const arrayBuffer = await fileBlob.arrayBuffer();
-      fileBuffer = Buffer.from(arrayBuffer);
+      if (fileBlob && !downloadError) {
+        const arrayBuffer = await fileBlob.arrayBuffer();
+        fileBuffer = Buffer.from(arrayBuffer);
+      }
+    } catch (err) {
+      console.warn("Supabase storage read attempt failed, checking local disk fallback:", err);
     }
-  } catch (err) {
-    console.warn("Supabase storage read attempt failed, checking local disk fallback:", err);
   }
 
   // Fallback to local storage (uploads/ or public/uploads) for legacy compatibility
@@ -127,6 +168,9 @@ export async function GET(
       contentType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
     } else if (ext === ".doc") {
       contentType = "application/msword";
+    } else if (ext === ".pptx") {
+      contentType =
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation";
     } else if (ext === ".png") {
       contentType = "image/png";
     } else if (ext === ".jpg" || ext === ".jpeg") {
@@ -134,7 +178,7 @@ export async function GET(
     }
 
     const safeDisplayName = encodeURIComponent(
-      submission?.fileName || decodedFilename
+      submission?.fileName || defenseRecord?.tk1FileName || decodedFilename
     );
 
     return new NextResponse(new Uint8Array(fileBuffer), {

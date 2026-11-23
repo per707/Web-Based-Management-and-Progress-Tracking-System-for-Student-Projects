@@ -1,4 +1,6 @@
 import { getCurrentUser } from "@/lib/auth";
+import { getEligibleAdvisorsAndExperts } from "@/lib/academic";
+import { isSuperAdmin, isDepartmentHeadUser } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { redirect } from "next/navigation";
 import { ProjectsDirectoryClientView } from "@/components/ProjectsDirectoryClientView";
@@ -28,51 +30,62 @@ export default async function ProjectsDirectoryPage() {
       where: {
         advisorId: user.id,
       },
-      include: {
-        advisor: true,
-        members: { include: { user: true } },
-        topicDefense: true,
+      select: {
+        id: true,
+        projectCode: true,
+        titleTh: true,
+        titleEn: true,
+        status: true,
+        advisor: { select: { id: true, name: true } },
+        track: { select: { id: true, code: true, level: true, majorName: true, totalWeeks: true } },
+        members: {
+          select: {
+            user: { select: { name: true, studentCode: true, username: true } },
+          },
+        },
+        topicDefense: { select: { status: true } },
         submissions: {
           select: {
             status: true,
             weekNumber: true,
-            task: {
-              select: {
-                code: true,
-              },
-            },
+            task: { select: { code: true } },
           },
         },
       },
       orderBy: { createdAt: "desc" },
     });
   } else {
-    // Instructor & Admin: all projects across department
-    projects = await prisma.projectGroup.findMany({
-      include: {
-        advisor: true,
-        members: { include: { user: true } },
-        topicDefense: true,
-        submissions: {
-          select: {
-            status: true,
-            weekNumber: true,
-            task: {
-              select: {
-                code: true,
-              },
+    const canViewAll = isSuperAdmin(user) || isDepartmentHeadUser(user);
+    // Instructor (track-scoped unless Admin/Department Head)
+    [projects, advisorsList] = await Promise.all([
+      prisma.projectGroup.findMany({
+        where: !canViewAll && user.role === "INSTRUCTOR" ? { track: { instructorId: user.id } } : undefined,
+        select: {
+          id: true,
+          projectCode: true,
+          titleTh: true,
+          titleEn: true,
+          status: true,
+          advisor: { select: { id: true, name: true } },
+          track: { select: { id: true, code: true, level: true, majorName: true, totalWeeks: true } },
+          members: {
+            select: {
+              user: { select: { name: true, studentCode: true, username: true } },
+            },
+          },
+          topicDefense: { select: { status: true } },
+          submissions: {
+            select: {
+              status: true,
+              weekNumber: true,
+              task: { select: { code: true } },
             },
           },
         },
-      },
-      orderBy: { projectCode: "asc" },
-    });
-
-    advisorsList = await prisma.user.findMany({
-      where: { role: "ADVISOR" },
-      select: { id: true, name: true },
-      orderBy: { name: "asc" },
-    });
+        orderBy: { projectCode: "asc" },
+      }),
+      getEligibleAdvisorsAndExperts().then((rows) => rows.map((r) => ({ id: r.id, name: r.name }))),
+    ]);
   }
 
   return (

@@ -19,9 +19,15 @@ model User {
   studentCode         String?        @unique
   expertise           String?        // ความเชี่ยวชาญของอาจารย์
   bio                 String?        // คำอธิบายโปรไฟล์/ผลงาน/หัวข้อที่รับ
+  isDepartmentHead    Boolean        @default(false) // ตำแหน่งหัวหน้าแผนก (ถือร่วมกับบทบาทอื่นได้)
+  isAdmin             Boolean        @default(false) // สิทธิ์ผู้ดูแลระบบ / จัดการเหตุฉุกเฉิน
+  programLevel        String?        // "PVC" (ปวช.) | "PVS" (ปวส.) สำหรับนักศึกษา
+  majorCode           String?        // "PVC_ALL" | "PVS_PROG" | "PVS_NET" | "PVS_GAME" | "PVS_TECH"
   
   groupMemberships    GroupMember[]
   advisedGroups       ProjectGroup[] @relation("GroupAdvisor")
+  instructedTracks    CourseTrack[]  @relation("TrackInstructor")
+  expertTopicDefenses TopicDefense[] @relation("TopicDefenseExpert")
   submissionsCreated  Submission[]   @relation("SubmittedByUser")
   feedbacks           Feedback[]     @relation("ReviewerFeedbacks")
   announcements       Announcement[]
@@ -31,6 +37,8 @@ model User {
   updatedAt           DateTime       @updatedAt
 
   @@index([role])
+  @@index([programLevel, majorCode])
+  @@index([isDepartmentHead])
 }
 
 model ProjectGroup {
@@ -41,6 +49,11 @@ model ProjectGroup {
   status              String         @default("FORMING") 
   // FORMING, PENDING_ADVISOR, ADVISOR_ACCEPTED, TOPIC_DEFENSE_REQUESTED, TOPIC_DEFENSE_SCHEDULED, TOPIC_DEFENSE_PASSED, FINAL_DEFENSE_REQUESTED, FINAL_DEFENSE_PASSED
   isLocked            Boolean        @default(false)
+
+  termId              String?
+  term                AcademicTerm?  @relation(fields: [termId], references: [id], onDelete: SetNull)
+  trackId             String?
+  track               CourseTrack?   @relation(fields: [trackId], references: [id], onDelete: SetNull)
 
   advisorId           String?
   advisor             User?          @relation("GroupAdvisor", fields: [advisorId], references: [id], onDelete: SetNull)
@@ -53,6 +66,8 @@ model ProjectGroup {
   updatedAt           DateTime       @updatedAt
 
   @@index([advisorId, isLocked])
+  @@index([termId, trackId])
+  @@index([trackId, status])
   @@index([status])
 }
 
@@ -71,19 +86,56 @@ model GroupMember {
 }
 
 model TopicDefense {
-  id                  String         @id @default(cuid())
-  groupId             String         @unique
-  group               ProjectGroup   @relation(fields: [groupId], references: [id], onDelete: Cascade)
-  status              String         @default("REQUESTED") // "REQUESTED", "SCHEDULED", "PASSED", "FAILED", "REVISION_REQUIRED"
-  scheduledDate       DateTime?
-  room                String?
-  examNote            String?
-  examinedAt          DateTime?
+  id                        String        @id @default(cuid())
+  groupId                   String        @unique
+  group                     ProjectGroup  @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  status                    String        @default("WAITING_TK1")
+  // WAITING_TK1, READY_FOR_SCHEDULE, WAITING_EXPERT, EXPERT_PENDING, EXPERT_ACCEPTED, INSTRUCTOR_REQUESTED, SCHEDULED, PASSED, CONDITIONAL_PASSED, REVISION_REQUIRED, MISSED
 
-  createdAt           DateTime       @default(now())
-  updatedAt           DateTime       @updatedAt
+  // Stage 1: ทค.1 Topic Proposal 3-Approver Gate (Advisor auto-passed on lock -> Instructor -> Department Head)
+  tk1Status                 String        @default("NOT_SUBMITTED")
+  // NOT_SUBMITTED, PENDING_INSTRUCTOR, CHANGES_REQUESTED_INSTRUCTOR, PENDING_DEPT_HEAD, CHANGES_REQUESTED_DEPT_HEAD, APPROVED
+  tk1FileUrl                String?
+  tk1FileName               String?
+  tk1Note                   String?
+  tk1SubmittedAt            DateTime?
+  tk1InstructorApprovedAt   DateTime?
+  tk1InstructorApprovedById String?
+  tk1InstructorComment      String?
+  tk1DeptHeadApprovedAt     DateTime?
+  tk1DeptHeadApprovedById   String?
+  tk1DeptHeadComment        String?
+  attemptNumber             Int           @default(1)
+
+  // Expert Teacher Invitation (Stage 2)
+  expertId                  String?
+  expert                    User?         @relation("TopicDefenseExpert", fields: [expertId], references: [id], onDelete: SetNull)
+  expertInviteDetails       String?       // รายละเอียดที่นักศึกษากรอกตอนเชิญผู้เชี่ยวชาญ (ขอบเขต/ความสอดคล้อง/เวลานัด)
+  expertStatus              String        @default("NONE") // NONE, PENDING, ACCEPTED, REJECTED
+  expertRespondedAt         DateTime?
+  expertRejectReason        String?
+
+  // Instructor Defense Request
+  instructorRequestDetails  String?       // รายละเอียดการขอนัดสอบถึงอาจารย์ประจำวิชา
+  proposedDate              DateTime?     // วันเวลาที่นักศึกษาเสนอ
+  room                      String?       // ห้องสอบ / ลิงก์ออนไลน์
+  presentationUrl           String?       // ไฟล์สไลด์/เอกสารประกอบสอบ
+
+  // Final Schedule & Evaluation
+  scheduledDate             DateTime?
+  examNote                  String?
+  conditionNote             String?       // รายละเอียดเงื่อนไขที่ต้องแก้ไขกรณี CONDITIONAL_PASSED
+  conditionFile             String?       // ไฟล์ ทค.1 ฉบับปรับปรุงตามเงื่อนไข
+  conditionCleared          Boolean       @default(false)
+  conditionApprovedAt       DateTime?
+  examinedAt                DateTime?
+
+  createdAt                 DateTime      @default(now())
+  updatedAt                 DateTime      @updatedAt
 
   @@index([status])
+  @@index([tk1Status])
+  @@index([expertId])
   @@index([scheduledDate])
 }
 
@@ -121,7 +173,9 @@ model DeliverableTask {
 
 model WeeklyTk2Schedule {
   id                  String         @id @default(cuid())
-  weekNumber          Int            @unique
+  trackId             String
+  track               CourseTrack    @relation(fields: [trackId], references: [id], onDelete: Cascade)
+  weekNumber          Int
   title               String
   startDate           DateTime
   endDate             DateTime
@@ -129,6 +183,9 @@ model WeeklyTk2Schedule {
 
   createdAt           DateTime       @default(now())
   updatedAt           DateTime       @updatedAt
+
+  @@unique([trackId, weekNumber])
+  @@index([trackId])
 }
 
 model Submission {
@@ -218,13 +275,43 @@ model Notification {
   @@index([userId, isRead, createdAt])
 }
 
-model SemesterConfig {
-  id                  String         @id @default("CURRENT")
+model AcademicTerm {
+  id                  String         @id @default(cuid())
   academicYear        String         @default("2569")
   semester            Int            @default(1)
-  startDate           DateTime
-  totalWeeks          Int            @default(18)
+  isActive            Boolean        @default(false)
+
+  tracks              CourseTrack[]
+  groups              ProjectGroup[]
 
   createdAt           DateTime       @default(now())
   updatedAt           DateTime       @updatedAt
+
+  @@unique([academicYear, semester])
+  @@index([isActive])
+}
+
+model CourseTrack {
+  id                    String              @id @default(cuid())
+  termId                String
+  term                  AcademicTerm        @relation(fields: [termId], references: [id], onDelete: Cascade)
+  code                  String              // "PVC_ALL", "PVS_PROG", "PVS_NET", "PVS_GAME", "PVS_TECH"
+  level                 String              // "PVC" | "PVS"
+  majorName             String              // ชื่อสาขางาน/กลุ่มเรียน
+  totalWeeks            Int                 @default(18) // ปวช.=18, ปวส.=15
+  startDate             DateTime
+  defenseSchedulingMode String              @default("INSTRUCTOR_FIRST") // "INSTRUCTOR_FIRST" | "STUDENT_BOOKING"
+
+  instructorId          String?
+  instructor            User?               @relation("TrackInstructor", fields: [instructorId], references: [id], onDelete: SetNull)
+
+  weeklySchedules       WeeklyTk2Schedule[]
+  groups                ProjectGroup[]
+
+  createdAt             DateTime            @default(now())
+  updatedAt             DateTime            @updatedAt
+
+  @@unique([termId, code])
+  @@index([termId, level])
+  @@index([instructorId])
 }

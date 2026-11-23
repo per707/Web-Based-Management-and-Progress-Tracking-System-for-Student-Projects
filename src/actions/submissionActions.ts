@@ -2,8 +2,9 @@
 
 import { revalidatePath } from "next/cache";
 import { getCurrentUser } from "@/lib/auth";
+import { isGroupInstructor } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
-import { supabaseAdmin, SUBMISSIONS_BUCKET } from "@/lib/supabase";
+import { supabaseAdmin, SUBMISSIONS_BUCKET, isLocalStorageDriver } from "@/lib/supabase";
 import fs from "node:fs/promises";
 import path from "node:path";
 
@@ -34,7 +35,7 @@ export async function submitDeliverableAction(formData: FormData) {
   // Fetch group and task to enforce backend gate rules
   const group = await prisma.projectGroup.findUnique({
     where: { id: groupId },
-    include: { topicDefense: true },
+    include: { topicDefense: true, track: true },
   });
   const task = await prisma.deliverableTask.findUnique({
     where: { id: taskId },
@@ -114,10 +115,23 @@ export async function submitDeliverableAction(formData: FormData) {
 
   const safeWeek = weekNumber || 0;
 
-  // Gate 3: For TK2 weekly submissions (weekNumber > 0), verify schedule date range on the server!
+  // Gate 3: For TK2 weekly submissions (weekNumber > 0), verify schedule date range for this group's Track!
   if (safeWeek > 0) {
+    if (!group.trackId || !group.track) {
+      return { error: "ไม่พบข้อมูลระดับชั้น/สาขางาน (CourseTrack) ของกลุ่มนี้" };
+    }
+    if (safeWeek > group.track.totalWeeks) {
+      return {
+        error: `ระดับ${group.track.level === "PVS" ? "ปวส." : "ปวช."} มีกำหนดส่ง ทค.2 ทั้งหมด ${group.track.totalWeeks} สัปดาห์เท่านั้น`,
+      };
+    }
     const schedule = await prisma.weeklyTk2Schedule.findUnique({
-      where: { weekNumber: safeWeek },
+      where: {
+        trackId_weekNumber: {
+          trackId: group.trackId,
+          weekNumber: safeWeek,
+        },
+      },
     });
     if (!schedule) {
       return { error: `ไม่พบตารางกำหนดการของสัปดาห์ที่ ${safeWeek}` };
@@ -161,43 +175,70 @@ export async function submitDeliverableAction(formData: FormData) {
   const alternateExt = fileExt === ".pdf" ? ".docx" : ".pdf";
   const alternateFileName = `${baseFileName}${alternateExt}`;
 
-  // 1. Clean up alternate extension from Supabase Cloud Storage
-  try {
-    await supabaseAdmin.storage.from(SUBMISSIONS_BUCKET).remove([alternateFileName]);
-  } catch (err) {
-    console.warn("Could not remove alternate file from Supabase Storage:", err);
-  }
-
-  // 2. Upload file directly to Supabase Cloud Storage (Private Bucket)
-  let uploadMimeType = file.type || "application/octet-stream";
-  if (fileExt === ".pdf") {
-    uploadMimeType = "application/pdf";
-  } else if (fileExt === ".docx") {
-    uploadMimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-  }
-
-  const { error: storageError } = await supabaseAdmin.storage
-    .from(SUBMISSIONS_BUCKET)
-    .upload(storedFileName, fileBuffer, {
-      contentType: uploadMimeType,
-      upsert: true,
-    });
-
-  if (storageError) {
-    console.error("Supabase Storage upload error:", storageError);
-    return { error: `เกิดข้อผิดพลาดในการอัปโหลดไฟล์ไปยัง Supabase Cloud Storage: ${storageError.message}` };
-  }
-
-  // 3. (Optional Local Mirror) Clean up & write locally for dev fallback
-  try {
+  // 1. Store file via configured driver ("local" for fast offline dev, "supabase" for production)
+  if (isLocalStorageDriver()) {
     const uploadDir = path.join(process.cwd(), "uploads");
-    await fs.mkdir(uploadDir, { recursive: true });
-    await fs.writeFile(path.join(uploadDir, storedFileName), fileBuffer);
-    await fs.unlink(path.join(uploadDir, alternateFileName)).catch(() => {});
-    await fs.unlink(path.join(process.cwd(), "public", "uploads", storedFileName)).catch(() => {});
-    await fs.unlink(path.join(process.cwd(), "public", "uploads", alternateFileName)).catch(() => {});
-  } catch {
-    // Local write failure should not block cloud submission
+    try {
+      await fs.mkdir(uploadDir, { recursive: true });
+      await fs.writeFile(path.join(uploadDir, storedFileName), fileBuffer);
+    } catch (err) {
+      console.error("Local disk storage write error:", err);
+      return { error: "เกิดข้อผิดพลาดในการบันทึกไฟล์ในเครื่อง (Local Storage)" };
+    }
+
+    // Remove alternate extension from local uploads & legacy public/uploads (ignore ENOENT only)
+    for (const stalePath of [
+      path.join(uploadDir, alternateFileName),
+      path.join(process.cwd(), "public", "uploads", storedFileName),
+      path.join(process.cwd(), "public", "uploads", alternateFileName),
+    ]) {
+      try {
+        await fs.unlink(stalePath);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+          console.warn("Could not remove stale local upload file:", stalePath, err);
+        }
+      }
+    }
+  } else {
+    // Clean up alternate extension from Supabase Cloud Storage
+    try {
+      await supabaseAdmin.storage.from(SUBMISSIONS_BUCKET).remove([alternateFileName]);
+    } catch (err) {
+      console.warn("Could not remove alternate file from Supabase Storage:", err);
+    }
+
+    // Upload file directly to Supabase Cloud Storage (Private Bucket)
+    let uploadMimeType = file.type || "application/octet-stream";
+    if (fileExt === ".pdf") {
+      uploadMimeType = "application/pdf";
+    } else if (fileExt === ".docx") {
+      uploadMimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+    }
+
+    const { error: storageError } = await supabaseAdmin.storage
+      .from(SUBMISSIONS_BUCKET)
+      .upload(storedFileName, fileBuffer, {
+        contentType: uploadMimeType,
+        upsert: true,
+      });
+
+    if (storageError) {
+      console.error("Supabase Storage upload error:", storageError);
+      return { error: `เกิดข้อผิดพลาดในการอัปโหลดไฟล์ไปยัง Supabase Cloud Storage: ${storageError.message}` };
+    }
+
+    // (Optional Local Mirror) Clean up & write locally for dev fallback
+    try {
+      const uploadDir = path.join(process.cwd(), "uploads");
+      await fs.mkdir(uploadDir, { recursive: true });
+      await fs.writeFile(path.join(uploadDir, storedFileName), fileBuffer);
+      await fs.unlink(path.join(uploadDir, alternateFileName)).catch(() => {});
+      await fs.unlink(path.join(process.cwd(), "public", "uploads", storedFileName)).catch(() => {});
+      await fs.unlink(path.join(process.cwd(), "public", "uploads", alternateFileName)).catch(() => {});
+    } catch {
+      // Local write failure should not block cloud submission
+    }
   }
 
   // Protected API route URL (authenticated & authorized only)
@@ -238,17 +279,7 @@ export async function submitDeliverableAction(formData: FormData) {
     },
   });
 
-  // Notify advisor about new submission in Tier 1 queue
-  if (group.advisorId) {
-    await prisma.notification.create({
-      data: {
-        userId: group.advisorId,
-        title: `มีงานใหม่ส่งเข้าคิวตรวจ: ${group.projectCode || "กลุ่มโครงงาน"} (${task.title})`,
-        message: `${user.name} ได้กดส่งงาน "${task.title}${safeWeek > 0 ? ` (สัปดาห์ที่ ${safeWeek})` : ""}" เข้าคิวตรวจด่าน 1 ของท่าน`,
-        link: "/review/tier1",
-      },
-    });
-  }
+  // Teachers rely on live sidebar queue badges (SUBMITTED_TIER1 count) rather than bell notifications
 
   revalidatePath("/", "layout");
   return { success: true };
@@ -324,7 +355,7 @@ export async function reviewSubmissionAction(params: {
       where: { id: submissionId },
       include: {
         group: {
-          include: { members: true },
+          include: { members: true, track: true },
         },
         task: true,
       },
@@ -342,12 +373,15 @@ export async function reviewSubmissionAction(params: {
       tier = 1;
       const isAdvisor = submission.group.advisorId === user.id;
       if (!isAdvisor) {
-        return { error: "เฉพาะอาจารย์ที่ปรึกษาประจำกลุ่มเท่านั้นที่มีสิทธิ์ตรวจด่าน 1" };
+        return { error: "เฉพาะอาจารย์ที่ปรึกษาประจำกลุ่มเท่านั้นที่มีสิทธิ์พิจารณาในขั้นตอนนี้" };
       }
     } else if (submission.status === "SUBMITTED_TIER2") {
       tier = 2;
       if (user.role !== "INSTRUCTOR") {
-        return { error: "เฉพาะอาจารย์ประจำวิชาเท่านั้นที่มีสิทธิ์ตรวจด่าน 2 (ด่านสุดท้าย)" };
+        return { error: "เฉพาะอาจารย์ประจำวิชาเท่านั้นที่มีสิทธิ์พิจารณาอนุมัติขั้นสุดท้าย" };
+      }
+      if (!isGroupInstructor(user, submission.group)) {
+        return { error: "ท่านไม่ใช่อาจารย์ประจำวิชาของระดับ/สาขางานกลุ่มนี้" };
       }
     } else {
       return { error: "งานนี้ไม่ได้อยู่ในสถานะรอตรวจ (อาจถูกยกเลิกการส่งไปแล้ว)" };
@@ -405,23 +439,23 @@ export async function reviewSubmissionAction(params: {
 
   if (tier === 1) {
     if (action === "APPROVE") {
-      notifTitle = `ด่าน 1 อนุมัติผ่าน: ${taskTitle}`;
-      notifMsg = `อาจารย์ที่ปรึกษา (${user.name}) อนุมัติผ่านแล้ว งานถูกส่งต่อไปเข้าคิวด่าน 2 (อาจารย์ประจำวิชา)`;
+      notifTitle = `ที่ปรึกษาเห็นชอบเอกสาร: ${taskTitle}`;
+      notifMsg = `อาจารย์ที่ปรึกษา (${user.name}) ได้พิจารณาเห็นชอบแล้ว เอกสารถูกส่งต่อให้อาจารย์ประจำวิชาพิจารณาอนุมัติ`;
     } else {
-      notifTitle = `ด่าน 1 สั่งให้แก้ไข: ${taskTitle} ⚠️`;
-      notifMsg = `อาจารย์ที่ปรึกษา (${user.name}) สั่งให้แก้ไขงาน: "${finalComment.slice(0, 80)}"`;
+      notifTitle = `ที่ปรึกษาแจ้งปรับปรุงแก้ไข: ${taskTitle} ⚠️`;
+      notifMsg = `อาจารย์ที่ปรึกษา (${user.name}) ส่งกลับให้แก้ไข: "${finalComment.slice(0, 80)}"`;
     }
   } else {
     if (action === "APPROVE") {
-      notifTitle = `ผ่านสมบูรณ์: ${taskTitle} 🎉`;
-      notifMsg = `อาจารย์ประจำวิชา (${user.name}) อนุมัติผ่านสมบูรณ์แล้ว ปลดล็อกขั้นตอนถัดไปเรียบร้อย`;
+      notifTitle = `อนุมัติผลสมบูรณ์: ${taskTitle} 🎉`;
+      notifMsg = `อาจารย์ประจำวิชา (${user.name}) อนุมัติผลสมบูรณ์แล้ว ปลดล็อกขั้นตอนถัดไปเรียบร้อย`;
     } else {
-      notifTitle = `ด่าน 2 สั่งให้แก้ไข: ${taskTitle} ⚠️`;
-      notifMsg = `อาจารย์ประจำวิชา (${user.name}) สั่งให้แก้ไขงาน: "${finalComment.slice(0, 80)}" (เมื่อส่งใหม่จะวนกลับไปตรวจด่าน 1)`;
+      notifTitle = `ประจำวิชาแจ้งปรับปรุงแก้ไข: ${taskTitle} ⚠️`;
+      notifMsg = `อาจารย์ประจำวิชา (${user.name}) ส่งกลับให้แก้ไข: "${finalComment.slice(0, 80)}" (เมื่อส่งใหม่จะเข้าสู่การพิจารณาของที่ปรึกษาอีกครั้ง)`;
     }
   }
 
-  // Create notifications for group members
+  // Create notifications for group members (Students only; teachers use live sidebar queue badges)
   if (submission.group?.members?.length > 0) {
     await prisma.notification.createMany({
       data: submission.group.members.map((m: any) => ({
@@ -431,24 +465,6 @@ export async function reviewSubmissionAction(params: {
         link: submission.weekNumber > 0 ? "/tk2" : `/chapters/${submission.task?.code}`,
       })),
     });
-  }
-
-  // If Tier 1 approved, notify Course Instructors that a new item entered Tier 2 queue
-  if (tier === 1 && action === "APPROVE") {
-    const instructors = await prisma.user.findMany({
-      where: { role: "INSTRUCTOR" },
-      select: { id: true },
-    });
-    if (instructors.length > 0) {
-      await prisma.notification.createMany({
-        data: instructors.map((ins) => ({
-          userId: ins.id,
-          title: `มีงานใหม่ส่งเข้าคิวตรวจด่าน 2: ${projectCode} (${taskTitle})`,
-          message: `กลุ่ม ${projectCode} ได้ผ่านการอนุมัติด่าน 1 โดย ${user.name} เรียบร้อยแล้วและรอท่านอนุมัติด่านสุดท้าย`,
-          link: "/review/tier2",
-        })),
-      });
-    }
   }
 
   revalidatePath("/", "layout");
@@ -472,13 +488,13 @@ export async function undoAdvisorApprovalAction(submissionId: string) {
 
     const isAdvisor = submission.group.advisorId === user.id;
     if (!isAdvisor && user.role !== "ADMIN") {
-      return { error: "เฉพาะอาจารย์ที่ปรึกษาประจำกลุ่มเท่านั้นที่มีสิทธิ์ถอนผลการอนุมัติด่าน 1" };
+      return { error: "เฉพาะอาจารย์ที่ปรึกษาประจำกลุ่มเท่านั้นที่มีสิทธิ์ยกเลิกการเห็นชอบ" };
     }
 
     // Can only undo if it's currently waiting at Tier 2 (not yet reviewed by course instructor)
     if (submission.status !== "SUBMITTED_TIER2") {
       return {
-        error: "ไม่สามารถถอนการอนุมัติได้ เนื่องจากงานนี้ไม่ได้อยู่ในคิวรอตรวจด่าน 2 หรือผ่านการตรวจไปแล้ว",
+        error: "ไม่สามารถยกเลิกการเห็นชอบได้ เนื่องจากเอกสารไม่ได้อยู่ในรายการรออนุมัติของอาจารย์ประจำวิชา หรือได้รับการอนุมัติไปแล้ว",
       };
     }
 
@@ -495,7 +511,7 @@ export async function undoAdvisorApprovalAction(submissionId: string) {
         reviewerId: user.id,
         reviewerTier: 1,
         action: "UNDO_APPROVAL",
-        comment: "อาจารย์ที่ปรึกษาได้ทำการถอนผลการอนุมัติ (ดึงงานกลับมาตรวจทบทวนใหม่ที่ด่าน 1)",
+        comment: "อาจารย์ที่ปรึกษาได้ทำการยกเลิกการส่งต่อ (ดึงเอกสารกลับมาพิจารณาทบทวนใหม่)",
       },
     });
 
@@ -503,7 +519,7 @@ export async function undoAdvisorApprovalAction(submissionId: string) {
   });
 
   if (txResult.error || !txResult.submission) {
-    return { error: txResult.error || "เกิดข้อผิดพลาดในการถอนผลการอนุมัติ" };
+    return { error: txResult.error || "เกิดข้อผิดพลาดในการยกเลิกการเห็นชอบ" };
   }
 
   const { submission } = txResult;
@@ -514,8 +530,8 @@ export async function undoAdvisorApprovalAction(submissionId: string) {
     await prisma.notification.createMany({
       data: submission.group.members.map((m: any) => ({
         userId: m.userId,
-        title: `อาจารย์ที่ปรึกษาดึงงานกลับมาตรวจใหม่: ${taskTitle}`,
-        message: `อาจารย์ที่ปรึกษา (${user.name}) ได้ทำการถอนผลการอนุมัติเพื่อดึงงานกลับมาตรวจทบทวนใหม่อีกครั้งที่ด่าน 1`,
+        title: `อาจารย์ที่ปรึกษาดึงเอกสารกลับมาพิจารณาใหม่: ${taskTitle}`,
+        message: `อาจารย์ที่ปรึกษา (${user.name}) ได้ทำการยกเลิกการส่งต่อเพื่อดึงเอกสารกลับมาพิจารณาทบทวนใหม่อีกครั้ง`,
         link: submission.weekNumber > 0 ? "/tk2" : `/chapters/${submission.task?.code}`,
       })),
     });

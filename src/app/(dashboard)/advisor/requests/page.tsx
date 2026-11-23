@@ -17,6 +17,7 @@ export default async function AdvisorRequestsPage() {
       status: "PENDING_ADVISOR",
     },
     include: {
+      track: true,
       members: {
         include: { user: true },
       },
@@ -31,10 +32,13 @@ export default async function AdvisorRequestsPage() {
       isLocked: true,
     },
     include: {
+      track: true,
       members: {
         include: { user: true },
       },
-      topicDefense: true,
+      topicDefense: {
+        include: { expert: { select: { name: true } } },
+      },
       submissions: {
         include: { task: true },
       },

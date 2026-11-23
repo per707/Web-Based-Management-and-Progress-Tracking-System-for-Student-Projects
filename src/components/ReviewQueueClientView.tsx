@@ -76,7 +76,7 @@ export function ReviewQueueClientView({
           <button
             type="button"
             onClick={() => setFilter("ALL")}
-            className={`px-3.5 py-1.5 rounded-xl transition-all ${
+            className={`px-3.5 py-1.5 rounded-xl transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-1 ${
               filter === "ALL"
                 ? themeColor === "purple"
                   ? "bg-purple-600 text-white shadow-xs"
@@ -90,7 +90,7 @@ export function ReviewQueueClientView({
           <button
             type="button"
             onClick={() => setFilter("CHAPTERS")}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl transition-all ${
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-1 ${
               filter === "CHAPTERS"
                 ? themeColor === "purple"
                   ? "bg-purple-600 text-white shadow-xs"
@@ -105,7 +105,7 @@ export function ReviewQueueClientView({
           <button
             type="button"
             onClick={() => setFilter("TK2")}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl transition-all ${
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-1 ${
               filter === "TK2"
                 ? themeColor === "purple"
                   ? "bg-purple-600 text-white shadow-xs"
@@ -121,7 +121,7 @@ export function ReviewQueueClientView({
             <button
               type="button"
               onClick={() => setFilter("APPENDIX")}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl transition-all ${
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-1 ${
                 filter === "APPENDIX"
                   ? themeColor === "purple"
                     ? "bg-purple-600 text-white shadow-xs"
@@ -135,7 +135,7 @@ export function ReviewQueueClientView({
           )}
         </div>
 
-        <span className="text-[11px] text-slate-400 px-2 font-medium">
+        <span className="text-xs text-slate-500 px-2 font-medium">
           แสดง {filteredSubmissions.length} จาก {submissions.length} รายการ
         </span>
       </div>

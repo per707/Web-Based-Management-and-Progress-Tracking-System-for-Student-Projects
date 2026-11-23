@@ -3,8 +3,46 @@
 @tailwind utilities;
 
 :root {
-  --background: #f8fafc;
-  --foreground: #0f172a;
+  /* 60-30-10 Dimensional Light System: Crisp White + Cool Slate Neutrals + Department Emerald Accent */
+  --surface-canvas: #f4f6f8;
+  --surface-card: #ffffff;
+  --surface-tonal: #eaeef2;
+  --surface-tonal-strong: #dfe5ec;
+
+  --ink-primary: #0f172a;
+  --ink-secondary: #334155;
+  --ink-muted: #64748b;
+  --border-hairline: #e2e8f0;
+
+  /* Department Green Accent (Selective, crisp, non-monotone) */
+  --primary: #059669;
+  --primary-hover: #047857;
+  --primary-container: #ecfdf5;
+  --on-primary-container: #065f46;
+
+  /* 5 Semantic Status Tokens (Balanced & distinct from neutral surfaces) */
+  --status-neutral-bg: #f1f5f9;
+  --status-neutral-fg: #475569;
+  --status-neutral-dot: #94a3b8;
+
+  --status-info-bg: #eff6ff;
+  --status-info-fg: #1d4ed8;
+  --status-info-dot: #2563eb;
+
+  --status-success-bg: #ecfdf5;
+  --status-success-fg: #047857;
+  --status-success-dot: #10b981;
+
+  --status-warning-bg: #fffbeb;
+  --status-warning-fg: #b45309;
+  --status-warning-dot: #f59e0b;
+
+  --status-danger-bg: #fff1f2;
+  --status-danger-fg: #be123c;
+  --status-danger-dot: #f43f5e;
+
+  --background: var(--surface-canvas);
+  --foreground: var(--ink-primary);
 }
 
 body {
@@ -14,13 +52,13 @@ body {
   min-height: 100vh;
 }
 
-/* Custom scrollbars */
+/* Clean Neutral Scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: #f1f5f9;
+  background: transparent;
 }
 ::-webkit-scrollbar-thumb {
   background: #cbd5e1;
@@ -29,4 +67,3 @@ body {
 ::-webkit-scrollbar-thumb:hover {
   background: #94a3b8;
 }
-

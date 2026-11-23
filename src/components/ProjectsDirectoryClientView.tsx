@@ -42,9 +42,21 @@ export function ProjectsDirectoryClientView({
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedAdvisor, setSelectedAdvisor] = useState<string>("ALL");
   const [selectedDefenseStatus, setSelectedDefenseStatus] = useState<string>("ALL");
+  const [selectedTrack, setSelectedTrack] = useState<string>("ALL");
 
   const isAdvisor = userRole === "ADVISOR";
   const isInstructorOrAdmin = userRole === "INSTRUCTOR" || userRole === "ADMIN";
+
+  const trackOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const p of projects) {
+      if (p.track?.code) {
+        const lvl = p.track.level === "PVS" ? "ปวส." : "ปวช.";
+        map.set(p.track.code, `${lvl} • ${p.track.majorName}`);
+      }
+    }
+    return Array.from(map.entries()).map(([code, label]) => ({ code, label }));
+  }, [projects]);
 
   // Initialize filters from URL query parameters (Bookmarkable & Preserves Back Navigation)
   useEffect(() => {
@@ -53,19 +65,22 @@ export function ProjectsDirectoryClientView({
       const q = params.get("q");
       const adv = params.get("advisor");
       const def = params.get("defense");
+      const trk = params.get("track");
       if (q) setSearchTerm(q);
       if (adv) setSelectedAdvisor(adv);
       if (def) setSelectedDefenseStatus(def);
+      if (trk) setSelectedTrack(trk);
     }
   }, []);
 
   // Synchronize state changes to URL query parameters
-  const updateUrlParams = (newTerm: string, newAdv: string, newDef: string) => {
+  const updateUrlParams = (newTerm: string, newAdv: string, newDef: string, newTrack: string) => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams();
     if (newTerm.trim()) params.set("q", newTerm.trim());
     if (newAdv !== "ALL") params.set("advisor", newAdv);
     if (newDef !== "ALL") params.set("defense", newDef);
+    if (newTrack !== "ALL") params.set("track", newTrack);
     const queryString = params.toString();
     const newUrl = queryString
       ? `${window.location.pathname}?${queryString}`
@@ -75,24 +90,30 @@ export function ProjectsDirectoryClientView({
 
   const handleSearchChange = (val: string) => {
     setSearchTerm(val);
-    updateUrlParams(val, selectedAdvisor, selectedDefenseStatus);
+    updateUrlParams(val, selectedAdvisor, selectedDefenseStatus, selectedTrack);
   };
 
   const handleAdvisorChange = (val: string) => {
     setSelectedAdvisor(val);
-    updateUrlParams(searchTerm, val, selectedDefenseStatus);
+    updateUrlParams(searchTerm, val, selectedDefenseStatus, selectedTrack);
   };
 
   const handleDefenseChange = (val: string) => {
     setSelectedDefenseStatus(val);
-    updateUrlParams(searchTerm, selectedAdvisor, val);
+    updateUrlParams(searchTerm, selectedAdvisor, val, selectedTrack);
+  };
+
+  const handleTrackChange = (val: string) => {
+    setSelectedTrack(val);
+    updateUrlParams(searchTerm, selectedAdvisor, selectedDefenseStatus, val);
   };
 
   const handleClearFilters = () => {
     setSearchTerm("");
     setSelectedAdvisor("ALL");
     setSelectedDefenseStatus("ALL");
-    updateUrlParams("", "ALL", "ALL");
+    setSelectedTrack("ALL");
+    updateUrlParams("", "ALL", "ALL", "ALL");
   };
 
   // Filter projects based on search and filters
@@ -108,7 +129,8 @@ export function ProjectsDirectoryClientView({
         const matchMember = p.members?.some(
           (m: any) =>
             normalizeSearchText(m.user?.name).includes(term) ||
-            normalizeSearchText(m.user?.studentId).includes(term)
+            normalizeSearchText(m.user?.studentCode).includes(term) ||
+            normalizeSearchText(m.user?.username).includes(term)
         );
 
         if (!matchCode && !matchTitleTh && !matchTitleEn && !matchAdvisor && !matchMember) {
@@ -116,9 +138,10 @@ export function ProjectsDirectoryClientView({
         }
       }
 
-      // 2. Advisor filter
+      // 2. Advisor filter (support both p.advisorId and p.advisor?.id)
+      const advId = p.advisorId || p.advisor?.id;
       const matchesAdvisor =
-        selectedAdvisor === "ALL" || p.advisorId === selectedAdvisor;
+        selectedAdvisor === "ALL" || advId === selectedAdvisor;
 
       // 3. Defense filter
       const matchesDefense =
@@ -126,9 +149,13 @@ export function ProjectsDirectoryClientView({
         (selectedDefenseStatus === "PASSED" && p.topicDefense?.status === "PASSED") ||
         (selectedDefenseStatus === "NOT_PASSED" && p.topicDefense?.status !== "PASSED");
 
-      return matchesAdvisor && matchesDefense;
+      // 4. Track filter
+      const matchesTrack =
+        selectedTrack === "ALL" || p.track?.code === selectedTrack;
+
+      return matchesAdvisor && matchesDefense && matchesTrack;
     });
-  }, [projects, searchTerm, selectedAdvisor, selectedDefenseStatus]);
+  }, [projects, searchTerm, selectedAdvisor, selectedDefenseStatus, selectedTrack]);
 
   // Summary counts
   const totalCount = projects.length;
@@ -220,6 +247,24 @@ export function ProjectsDirectoryClientView({
             </div>
           )}
 
+          {/* Track / Level Filter */}
+          {trackOptions.length > 1 && (
+            <div className="sm:w-52">
+              <select
+                value={selectedTrack}
+                onChange={(e) => handleTrackChange(e.target.value)}
+                className="w-full text-xs py-2 px-3 rounded-xl border border-slate-200 bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
+              >
+                <option value="ALL">ระดับและสาขาทั้งหมด</option>
+                {trackOptions.map((t) => (
+                  <option key={t.code} value={t.code}>
+                    {t.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
           {/* Defense Status Filter */}
           <div className="sm:w-48">
             <select
@@ -235,7 +280,7 @@ export function ProjectsDirectoryClientView({
         </div>
 
         {/* Filter result hint */}
-        {(searchTerm || selectedAdvisor !== "ALL" || selectedDefenseStatus !== "ALL") && (
+        {(searchTerm || selectedAdvisor !== "ALL" || selectedDefenseStatus !== "ALL" || selectedTrack !== "ALL") && (
           <div className="text-xs text-slate-500 flex items-center justify-between pt-1">
             <span>
               พบผลลัพธ์ <strong>{filteredProjects.length}</strong> จากทั้งหมด {totalCount} กลุ่ม
@@ -258,12 +303,12 @@ export function ProjectsDirectoryClientView({
             <FolderOpen className="w-6 h-6" />
           </div>
           <h3 className="text-sm font-bold text-slate-700 mb-1">
-            {searchTerm || selectedAdvisor !== "ALL" || selectedDefenseStatus !== "ALL"
+            {searchTerm || selectedAdvisor !== "ALL" || selectedDefenseStatus !== "ALL" || selectedTrack !== "ALL"
               ? "ไม่พบกลุ่มโครงงานที่ตรงกับเงื่อนไขการค้นหา"
               : "ยังไม่มีกลุ่มโครงงานในระบบ"}
           </h3>
           <p className="text-xs text-slate-400">
-            {searchTerm || selectedAdvisor !== "ALL" || selectedDefenseStatus !== "ALL"
+            {searchTerm || selectedAdvisor !== "ALL" || selectedDefenseStatus !== "ALL" || selectedTrack !== "ALL"
               ? "ลองเปลี่ยนคำค้นหา หรือกดล้างตัวกรองเพื่อดูรายการทั้งหมด"
               : "เมื่อมีนักศึกษาสร้างกลุ่มและส่งคำขอ รายการโครงงานจะปรากฏที่นี่"}
           </p>
@@ -272,6 +317,9 @@ export function ProjectsDirectoryClientView({
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {filteredProjects.map((p) => {
             const isDefensePassed = p.topicDefense?.status === "PASSED";
+            const totalWeeks = p.track?.totalWeeks || 18;
+            const levelLabel =
+              p.track?.level === "PVS" ? "ปวส." : p.track?.level === "PVC" ? "ปวช." : "";
 
             // Count completed chapters (status === "APPROVED")
             const approvedChaptersCount = (p.submissions || []).filter(
@@ -293,10 +341,17 @@ export function ProjectsDirectoryClientView({
               >
                 <div>
                   {/* Top Bar: Project Code & Defense Badge */}
-                  <div className="flex items-center justify-between gap-2 mb-2.5">
-                    <span className="text-xs font-bold text-indigo-700 px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200 tracking-wide">
-                      {p.projectCode}
-                    </span>
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-xs font-bold text-indigo-700 px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200 tracking-wide">
+                        {p.projectCode}
+                      </span>
+                      {p.track && (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
+                          {levelLabel} {p.track.majorName}
+                        </span>
+                      )}
+                    </div>
                     <span
                       className={`text-[10px] font-bold px-2.5 py-1 rounded-full flex items-center gap-1 ${isDefensePassed
                           ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
@@ -363,7 +418,7 @@ export function ProjectsDirectoryClientView({
                     </span>
                     <span className="text-slate-300">•</span>
                     <span className="text-slate-500" title="จำนวนสัปดาห์ที่ส่งรายงาน ทค.2">
-                      ทค.2: <strong className="text-slate-700">{submittedTk2Count}/18 วีค</strong>
+                      ทค.2: <strong className="text-slate-700">{submittedTk2Count}/{totalWeeks} วีค</strong>
                     </span>
                   </div>
 
