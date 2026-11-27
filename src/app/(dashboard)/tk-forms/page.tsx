@@ -1,6 +1,6 @@
 "use client";
 
-import { FileText, Download, AlertCircle, ArrowLeft } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
 
 export default function TkFormsInfoPage() {
@@ -99,13 +99,12 @@ export default function TkFormsInfoPage() {
                   {(f as { linkLabel?: string }).linkLabel || "เปิดดำเนินการ →"}
                 </Link>
               ) : (
-                <button
-                  onClick={() => alert(`ดาวน์โหลดแบบฟอร์ม ${f.code} (ตัวอย่างแบบฟอร์มกระดาษ)`)}
+                <Link
+                  href="/defense"
                   className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-indigo-600"
                 >
-                  <Download className="w-3.5 h-3.5" />
-                  ดาวน์โหลดแบบฟอร์มเปล่า
-                </button>
+                  <span>ดำเนินการผ่านระบบการสอบ →</span>
+                </Link>
               )}
             </div>
           </div>

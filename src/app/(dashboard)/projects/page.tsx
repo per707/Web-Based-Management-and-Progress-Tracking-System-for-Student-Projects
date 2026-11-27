@@ -1,6 +1,6 @@
 import { getCurrentUser } from "@/lib/auth";
 import { getEligibleAdvisorsAndExperts } from "@/lib/academic";
-import { isSuperAdmin, isDepartmentHeadUser } from "@/lib/permissions";
+import { isSuperAdmin } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { redirect } from "next/navigation";
 import { ProjectsDirectoryClientView } from "@/components/ProjectsDirectoryClientView";
@@ -29,6 +29,7 @@ export default async function ProjectsDirectoryPage() {
     projects = await prisma.projectGroup.findMany({
       where: {
         advisorId: user.id,
+        isLocked: true,
       },
       select: {
         id: true,
@@ -55,8 +56,8 @@ export default async function ProjectsDirectoryPage() {
       orderBy: { createdAt: "desc" },
     });
   } else {
-    const canViewAll = isSuperAdmin(user) || isDepartmentHeadUser(user);
-    // Instructor (track-scoped unless Admin/Department Head)
+    const canViewAll = isSuperAdmin(user);
+    // Instructor (strictly scoped to their own taught tracks; Dept Head uses dedicated /dept-head/projects)
     [projects, advisorsList] = await Promise.all([
       prisma.projectGroup.findMany({
         where: !canViewAll && user.role === "INSTRUCTOR" ? { track: { instructorId: user.id } } : undefined,

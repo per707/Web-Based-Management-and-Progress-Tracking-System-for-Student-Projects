@@ -1,5 +1,6 @@
 import { getCurrentUser } from "@/lib/auth";
 import { getActiveTermWithTracks } from "@/lib/academic";
+import { getCachedTaskCategories } from "@/lib/masterData";
 import { getProgramLevelLabel, getMajorLabel } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { Tk2ClientView } from "@/components/Tk2ClientView";
@@ -22,11 +23,11 @@ export default async function Tk2Page() {
         user.role === "INSTRUCTOR" && instructedTrackIds.length > 0
           ? { trackId: { in: instructedTrackIds } }
           : undefined,
-      include: {
-        advisor: true,
-        members: { include: { user: true } },
-        topicDefense: true,
-        track: { include: { term: true } },
+      select: {
+        id: true,
+        trackId: true,
+        topicDefense: { select: { status: true } },
+        track: { select: { totalWeeks: true, level: true, majorName: true } },
       },
     });
   }
@@ -54,36 +55,71 @@ export default async function Tk2Page() {
     }
   }
 
-  // Parallel fetch: TK2 task catalog and track-scoped weekly schedules
-  const [tk2Task, schedules] = await Promise.all([
-    prisma.deliverableTask.findUnique({
-      where: { code: "TK2" },
-    }),
-    prisma.weeklyTk2Schedule.findMany({
-      where: targetTrackId ? { trackId: targetTrackId } : undefined,
-      orderBy: { weekNumber: "asc" },
-    }),
+  // Single parallel roundtrip: cached task catalog, track-scoped schedules, and TK2 submissions
+  const [taskCategories, schedules, submissions] = await Promise.all([
+    getCachedTaskCategories(),
+    targetTrackId
+      ? prisma.weeklyTk2Schedule.findMany({
+          where: { trackId: targetTrackId },
+          select: {
+            id: true,
+            weekNumber: true,
+            title: true,
+            startDate: true,
+            endDate: true,
+          },
+          orderBy: { weekNumber: "asc" },
+        })
+      : Promise.resolve([]),
+    activeGroup
+      ? prisma.submission.findMany({
+          where: {
+            groupId: activeGroup.id,
+            task: { code: "TK2" },
+            weekNumber: { gt: 0 },
+          },
+          select: {
+            id: true,
+            status: true,
+            weekNumber: true,
+            filePath: true,
+            fileName: true,
+            fileSize: true,
+            submittedAt: true,
+            submittedBy: { select: { id: true, name: true } },
+            feedbacks: {
+              orderBy: { createdAt: "desc" },
+              select: {
+                id: true,
+                reviewerId: true,
+                reviewerTier: true,
+                action: true,
+                comment: true,
+                createdAt: true,
+                reviewer: { select: { id: true, name: true, role: true } },
+              },
+            },
+          },
+        })
+      : Promise.resolve([]),
   ]);
 
-  if (!tk2Task) return notFound();
+  let tk2Task: { id: string } | null = null;
+  for (const cat of taskCategories) {
+    const found = cat.tasks.find((t: any) => t.code === "TK2");
+    if (found) {
+      tk2Task = { id: found.id };
+      break;
+    }
+  }
+  if (!tk2Task) {
+    tk2Task = await prisma.deliverableTask.findUnique({
+      where: { code: "TK2" },
+      select: { id: true },
+    });
+  }
 
-  // Find all submissions for TK2 across weeks
-  const submissions = activeGroup
-    ? await prisma.submission.findMany({
-        where: {
-          groupId: activeGroup.id,
-          taskId: tk2Task.id,
-          weekNumber: { gt: 0 },
-        },
-        include: {
-          submittedBy: { select: { id: true, name: true } },
-          feedbacks: {
-            orderBy: { createdAt: "desc" },
-            include: { reviewer: { select: { id: true, name: true, role: true } } },
-          },
-        },
-      })
-    : [];
+  if (!tk2Task) return notFound();
 
   const submissionsByWeek: Record<number, any> = {};
   for (const s of submissions) {
@@ -104,6 +140,7 @@ export default async function Tk2Page() {
       trackLabel={trackLabel}
       schedules={schedules}
       submissionsByWeek={submissionsByWeek}
+      serverNowMs={Date.now()}
     />
   );
 }

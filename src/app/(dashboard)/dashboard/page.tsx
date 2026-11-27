@@ -1,6 +1,6 @@
 import { getCurrentUser } from "@/lib/auth";
 import { getActiveTermWithTracks } from "@/lib/academic";
-import { getProgramLevelLabel, getMajorLabel, isDepartmentHeadUser } from "@/lib/permissions";
+import { getProgramLevelLabel } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { isLocalStorageDriver } from "@/lib/supabase";
 import Link from "next/link";
@@ -33,6 +33,9 @@ function formatSubmissionActionUrl(sub: { task?: { code?: string } | null } | nu
   if (!sub?.task?.code) return "/tk2";
   if (sub.task.code.startsWith("CH")) {
     return `/chapters/${sub.task.code}`;
+  }
+  if (sub.task.code.startsWith("APP_")) {
+    return `/appendix/${sub.task.code}`;
   }
   return "/tk2";
 }
@@ -256,7 +259,10 @@ export default async function DashboardPage() {
     const tk1Status = defense?.tk1Status || "NOT_SUBMITTED";
     const isTk1Approved = tk1Status === "APPROVED";
     const isTk1PendingInstructor = tk1Status === "PENDING_INSTRUCTOR";
+    const isTk1InstructorApproved = tk1Status === "INSTRUCTOR_APPROVED";
     const isTk1PendingDeptHead = tk1Status === "PENDING_DEPT_HEAD";
+    const isTk1PassedInstructor =
+      isTk1InstructorApproved || isTk1PendingDeptHead || isTk1Approved;
     const isTk1ChangesRequested =
       tk1Status === "CHANGES_REQUESTED_INSTRUCTOR" ||
       tk1Status === "CHANGES_REQUESTED_DEPT_HEAD";
@@ -267,11 +273,11 @@ export default async function DashboardPage() {
     const isConditionalPassed = defense?.status === "CONDITIONAL_PASSED";
     const isDefenseRevision = defense?.status === "REVISION_REQUIRED";
     const isDefenseMissed = defense?.status === "MISSED";
+    const isDefenseInProgress = defense?.status === "IN_PROGRESS";
     const isDefenseScheduled = defense?.status === "SCHEDULED";
     const isInstructorRequested = defense?.status === "INSTRUCTOR_REQUESTED";
     const isExpertAccepted = defense?.expertStatus === "ACCEPTED";
     const isExpertPending = defense?.expertStatus === "PENDING";
-    const schedulingMode = matchedTrack?.defenseSchedulingMode || "STUDENT_BOOKING";
 
     const approvedChaptersCount = chapters.filter(
       (c) => c.submissions[0]?.status === "APPROVED"
@@ -319,6 +325,8 @@ export default async function DashboardPage() {
       completedMajorSteps++;
     } else if (isConditionalPassed) {
       overallScore += 22;
+    } else if (isDefenseInProgress) {
+      overallScore += 20;
     } else if (isDefenseScheduled) {
       overallScore += 18;
     } else if (isInstructorRequested || isExpertAccepted) {
@@ -374,6 +382,8 @@ export default async function DashboardPage() {
         ? "ส่งไฟล์แก้ไขตามเงื่อนไข ทค.1"
         : isDefenseRevision || isDefenseMissed
         ? "นัดสอบหัวข้อรอบใหม่"
+        : isDefenseInProgress
+        ? "เข้าหน้าห้องสอบหัวข้อ"
         : isDefenseScheduled
         ? "ดูตารางนัดสอบหัวข้อ"
         : isInstructorRequested
@@ -383,9 +393,7 @@ export default async function DashboardPage() {
         : isExpertPending
         ? "ติดตามการตอบรับผู้เชี่ยวชาญ"
         : isTk1Approved
-        ? schedulingMode === "INSTRUCTOR_FIRST"
-          ? "ดูสถานะรอตารางสอบหัวข้อ"
-          : "เชิญผู้เชี่ยวชาญร่วมสอบหัวข้อ"
+        ? "เชิญผู้เชี่ยวชาญร่วมสอบหัวข้อ"
         : isTk1ChangesRequested
         ? "แก้ไขและยื่นแบบ ทค.1 ใหม่"
         : isTk1PendingInstructor || isTk1PendingDeptHead
@@ -573,6 +581,12 @@ export default async function DashboardPage() {
           label: "ต้องนัดสอบหัวข้อใหม่",
           className: "bg-status-danger-bg text-status-danger-fg",
         }
+      : isDefenseInProgress
+      ? {
+          icon: <Clock className="w-3.5 h-3.5 shrink-0" />,
+          label: "กำลังดำเนินการสอบหัวข้อ",
+          className: "bg-status-success-bg text-status-success-fg",
+        }
       : isDefenseScheduled
       ? {
           icon: <Calendar className="w-3.5 h-3.5 shrink-0" />,
@@ -607,6 +621,12 @@ export default async function DashboardPage() {
       ? {
           icon: <Clock className="w-3.5 h-3.5 shrink-0" />,
           label: "ทค.1: รอหัวหน้าแผนกลงนาม (3/3)",
+          className: "bg-status-info-bg text-status-info-fg",
+        }
+      : isTk1InstructorApproved
+      ? {
+          icon: <ArrowRight className="w-3.5 h-3.5 shrink-0" />,
+          label: "ทค.1 ผ่าน 2/3 (รอกดส่งหัวหน้าแผนก)",
           className: "bg-status-info-bg text-status-info-fg",
         }
       : isTk1PendingInstructor
@@ -647,6 +667,8 @@ export default async function DashboardPage() {
       ? "สอบหัวข้อผ่านแบบมีเงื่อนไข • รอส่งงานแก้ไข"
       : isDefenseRevision || isDefenseMissed
       ? "ต้องนัดสอบนำเสนอหัวข้อรอบใหม่"
+      : isDefenseInProgress
+      ? "กำลังดำเนินการสอบนำเสนอหัวข้อ"
       : isDefenseScheduled
       ? "มีกำหนดการสอบนำเสนอหัวข้อแล้ว"
       : isInstructorRequested
@@ -656,13 +678,13 @@ export default async function DashboardPage() {
       : isExpertPending
       ? "รออาจารย์ผู้เชี่ยวชาญตอบรับคำเชิญ"
       : isTk1Approved
-      ? schedulingMode === "INSTRUCTOR_FIRST"
-        ? "แบบ ทค.1 อนุมัติครบ 3 ท่านแล้ว • รอตารางสอบ"
-        : "แบบ ทค.1 อนุมัติครบ 3 ท่านแล้ว • เชิญผู้เชี่ยวชาญ"
+      ? "แบบ ทค.1 อนุมัติครบ 3 ท่านแล้ว • เชิญผู้เชี่ยวชาญ"
       : isTk1ChangesRequested
       ? "แบบ ทค.1 ถูกส่งกลับให้แก้ไข"
       : isTk1PendingDeptHead
       ? "รอหัวหน้าแผนกวิชาลงนามอนุมัติ ทค.1 (3/3)"
+      : isTk1InstructorApproved
+      ? "อาจารย์ประจำวิชาลงนาม ทค.1 แล้ว (2/3) • พร้อมส่งหัวหน้าแผนก"
       : isTk1PendingInstructor
       ? "รออาจารย์ประจำวิชาตรวจสอบ ทค.1 (2/3)"
       : "ขั้นตอนถัดไป: ยื่นแบบเสนอหัวข้อโครงงาน (ทค.1)";
@@ -671,7 +693,7 @@ export default async function DashboardPage() {
       ? isPendingAdvisor
         ? "ส่งคำขอไปยังอาจารย์ที่ปรึกษาแล้ว สามารถติดตามสถานะหรือยกเลิกเพื่อเปลี่ยนอาจารย์ได้"
         : "เชิญเพื่อนร่วมกลุ่ม (ถ้ามี) และส่งคำขอถึงอาจารย์ที่ปรึกษาเพื่อเปิดขั้นตอนยื่นแบบ ทค.1"
-      : isDefenseScheduled && defense?.scheduledDate
+      : (isDefenseScheduled || isDefenseInProgress) && defense?.scheduledDate
       ? `นัดหมายวันที่ ${new Date(defense.scheduledDate).toLocaleString("th-TH", {
           dateStyle: "medium",
           timeStyle: "short",
@@ -683,9 +705,9 @@ export default async function DashboardPage() {
         defense?.examNote ||
         "โปรดตรวจสอบข้อเสนอแนะจากคณะกรรมการและดำเนินการแก้ไขในหน้า ทค.1"
       : isTk1Approved
-      ? schedulingMode === "INSTRUCTOR_FIRST"
-        ? "อาจารย์ประจำวิชาจะกำหนดรอบวัน-เวลาสอบหัวข้อให้ ติดตามความคืบหน้าได้ที่หน้า ทค.1"
-        : "เชิญอาจารย์ผู้เชี่ยวชาญเข้าร่วมเป็นกรรมการสอบและเสนอวันนัดสอบหัวข้อ"
+      ? "เชิญอาจารย์ผู้เชี่ยวชาญเข้าร่วมเป็นกรรมการสอบและเสนอวันนัดสอบหัวข้อ"
+      : isTk1InstructorApproved
+      ? "ตรวจสอบไฟล์ ทค.1 ที่อาจารย์ประจำวิชาลงนามเตรียมไว้ให้ แล้วกดส่งต่อให้หัวหน้าแผนกวิชา (3/3)"
       : isTk1PendingInstructor || isTk1PendingDeptHead
       ? "เอกสาร ทค.1 กำลังอยู่ระหว่างการพิจารณาตามลำดับขั้น เมื่อครบ 3 ท่านจะปลดล็อกการนัดสอบหัวข้อ"
       : "กรอกข้อมูลโครงงานและแนบไฟล์แบบ ทค.1 เพื่อส่งให้อาจารย์ประจำวิชาและหัวหน้าแผนกพิจารณา";
@@ -695,7 +717,7 @@ export default async function DashboardPage() {
         ? "bg-status-danger-bg/65 border-rose-200"
         : isConditionalPassed
         ? "bg-status-warning-bg/75 border-amber-200"
-        : isDefenseScheduled
+        : isDefenseInProgress || isDefenseScheduled
         ? "bg-status-info-bg/70 border-blue-200"
         : "bg-gradient-to-br from-emerald-50/55 via-surface to-surface border-hairline";
 
@@ -891,7 +913,7 @@ export default async function DashboardPage() {
                 {/* Step 2: Track Instructor */}
                 <div
                   className={`p-3.5 rounded-2xl flex items-start gap-3 ${
-                    isTk1PendingDeptHead || isTk1Approved
+                    isTk1PassedInstructor
                       ? "bg-status-success-bg/75"
                       : tk1Status === "CHANGES_REQUESTED_INSTRUCTOR"
                       ? "bg-status-danger-bg/85"
@@ -902,7 +924,7 @@ export default async function DashboardPage() {
                 >
                   <div
                     className={`w-6 h-6 rounded-full flex items-center justify-center font-bold text-[11px] shrink-0 mt-0.5 ${
-                      isTk1PendingDeptHead || isTk1Approved
+                      isTk1PassedInstructor
                         ? "bg-emerald-600 text-white"
                         : tk1Status === "CHANGES_REQUESTED_INSTRUCTOR"
                         ? "bg-rose-600 text-white"
@@ -911,7 +933,7 @@ export default async function DashboardPage() {
                         : "bg-surface text-ink-muted border border-hairline"
                     }`}
                   >
-                    {isTk1PendingDeptHead || isTk1Approved ? <Check className="w-3.5 h-3.5" /> : "2"}
+                    {isTk1PassedInstructor ? <Check className="w-3.5 h-3.5" /> : "2"}
                   </div>
                   <div className="min-w-0">
                     <span className="font-semibold text-ink block">2. ประจำวิชาตรวจ ทค.1</span>
@@ -919,7 +941,7 @@ export default async function DashboardPage() {
                       {matchedTrack?.instructor?.name || "อาจารย์ประจำวิชา"}
                     </span>
                     <span className="text-[11px] font-medium text-ink-muted block mt-0.5">
-                      {isTk1PendingDeptHead || isTk1Approved
+                      {isTk1PassedInstructor
                         ? "อนุมัติแล้ว (2/3)"
                         : tk1Status === "CHANGES_REQUESTED_INSTRUCTOR"
                         ? "ส่งกลับให้แก้ไข ทค.1"
@@ -939,7 +961,7 @@ export default async function DashboardPage() {
                       ? "bg-status-success-bg/75"
                       : tk1Status === "CHANGES_REQUESTED_DEPT_HEAD"
                       ? "bg-status-danger-bg/85"
-                      : isTk1PendingDeptHead
+                      : isTk1PendingDeptHead || isTk1InstructorApproved
                       ? "bg-status-info-bg/85"
                       : "bg-canvas/80"
                   }`}
@@ -950,7 +972,7 @@ export default async function DashboardPage() {
                         ? "bg-emerald-600 text-white"
                         : tk1Status === "CHANGES_REQUESTED_DEPT_HEAD"
                         ? "bg-rose-600 text-white"
-                        : isTk1PendingDeptHead
+                        : isTk1PendingDeptHead || isTk1InstructorApproved
                         ? "bg-blue-600 text-white"
                         : "bg-surface text-ink-muted border border-hairline"
                     }`}
@@ -969,6 +991,8 @@ export default async function DashboardPage() {
                         ? "ส่งกลับให้แก้ไข ทค.1"
                         : isTk1PendingDeptHead
                         ? "รอหัวหน้าแผนกลงนาม"
+                        : isTk1InstructorApproved
+                        ? "พร้อมกดส่งหัวหน้าแผนก (3/3)"
                         : "รอผ่านด่าน 2"}
                     </span>
                   </div>
@@ -981,7 +1005,7 @@ export default async function DashboardPage() {
                       ? "bg-status-warning-bg/85"
                       : isDefenseRevision || isDefenseMissed
                       ? "bg-status-danger-bg/85"
-                      : isDefenseScheduled || isTk1Approved
+                      : isDefenseInProgress || isDefenseScheduled || isTk1Approved
                       ? "bg-status-info-bg/85"
                       : "bg-canvas/80"
                   }`}
@@ -992,7 +1016,7 @@ export default async function DashboardPage() {
                         ? "bg-amber-500 text-white"
                         : isDefenseRevision || isDefenseMissed
                         ? "bg-rose-600 text-white"
-                        : isDefenseScheduled || isTk1Approved
+                        : isDefenseInProgress || isDefenseScheduled || isTk1Approved
                         ? "bg-blue-600 text-white"
                         : "bg-surface text-ink-muted border border-hairline"
                     }`}
@@ -1005,14 +1029,14 @@ export default async function DashboardPage() {
                       {defense?.expert?.name
                         ? `ผู้เชี่ยวชาญ: ${defense.expert.name}`
                         : isTk1Approved
-                        ? schedulingMode === "INSTRUCTOR_FIRST"
-                          ? "รอประจำวิชานัดสอบ"
-                          : "เชิญผู้เชี่ยวชาญร่วมสอบ"
+                        ? "เชิญผู้เชี่ยวชาญร่วมสอบ"
                         : "รออนุมัติครบ 3 ท่าน"}
                     </span>
                     <span className="text-[11px] font-medium text-ink-muted block mt-0.5">
                       {isConditionalPassed
                         ? "ผ่านมีเงื่อนไข (รอส่งแก้)"
+                        : isDefenseInProgress
+                        ? "กำลังดำเนินการสอบ"
                         : isDefenseMissed
                         ? "ขาดสอบ (เปิดให้นัดใหม่)"
                         : isDefenseRevision
@@ -1366,80 +1390,6 @@ export default async function DashboardPage() {
 
 
   // ==========================================
-  // SHARED: DEPARTMENT HEAD EXECUTIVE OVERVIEW (For any user with isDepartmentHead = true)
-  // ==========================================
-  const isDeptHead = isDepartmentHeadUser(user);
-  const deptHeadData = isDeptHead
-    ? await Promise.all([
-        prisma.topicDefense.count({
-          where: { tk1Status: "PENDING_DEPT_HEAD" },
-        }),
-        prisma.courseTrack.findMany({
-          where: { term: { isActive: true } },
-          include: {
-            instructor: { select: { id: true, name: true } },
-            _count: { select: { groups: true } },
-          },
-          orderBy: [{ level: "asc" }, { code: "asc" }],
-        }),
-      ])
-    : null;
-
-  const renderDeptHeadBanner = () => {
-    if (!deptHeadData) return null;
-    const [deptPendingCount, allTracks] = deptHeadData;
-    return (
-      <div className="bg-gradient-to-r from-violet-950 via-indigo-950 to-slate-900 text-white rounded-2xl border border-violet-800/60 p-5 md:p-6 shadow-md space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-4 pb-3 border-b border-white/10">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-violet-600 text-white flex items-center justify-center shadow-sm shrink-0">
-              <ShieldCheck className="w-5 h-5" />
-            </div>
-            <div>
-              <span className="text-[10px] font-bold uppercase tracking-wider text-violet-300 block">
-                ศูนย์กำกับดูแลระดับหัวหน้าแผนกวิชา (Department Head Executive Bar)
-              </span>
-              <h3 className="text-base sm:text-lg font-black text-white">
-                คิวลงนามอนุมัติแบบเสนอหัวข้อ (ทค.1 ด่าน 3/3) & ภาพรวมทั้ง 5 สาขา
-              </h3>
-            </div>
-          </div>
-
-          <Link
-            href="/dept-head/approvals"
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold text-xs bg-violet-500 hover:bg-violet-400 text-white shadow-sm transition"
-          >
-            <span>คำร้อง ทค.1 รอลงนาม ({deptPendingCount} กลุ่ม)</span>
-            <ArrowRight className="w-3.5 h-3.5" />
-          </Link>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 text-xs">
-          {allTracks.map((tr) => (
-            <div
-              key={tr.id}
-              className="p-3 rounded-xl bg-white/5 border border-white/10 space-y-1"
-            >
-              <div className="flex items-center justify-between gap-1">
-                <span className="text-[10px] font-bold text-violet-300">
-                  {getProgramLevelLabel(tr.level)} ({tr.totalWeeks}w)
-                </span>
-                <span className="text-[10px] font-black px-1.5 py-0.2 rounded bg-white/10 text-white">
-                  {tr._count.groups} กลุ่ม
-                </span>
-              </div>
-              <strong className="text-white block truncate">{tr.majorName}</strong>
-              <span className="text-[10px] text-slate-300 block truncate">
-                ผู้สอน: {tr.instructor?.name || "ยังไม่ระบุ"}
-              </span>
-            </div>
-          ))}
-        </div>
-      </div>
-    );
-  };
-
-  // ==========================================
   // 2. ADVISOR DASHBOARD
   // ==========================================
   if (user.role === "ADVISOR") {
@@ -1529,8 +1479,11 @@ export default async function DashboardPage() {
       }),
       prisma.topicDefense.findMany({
         where: {
-          OR: [{ group: { advisorId: user.id } }, { expertId: user.id }],
-          status: { in: ["SCHEDULED", "INSTRUCTOR_REQUESTED"] },
+          OR: [
+            { group: { advisorId: user.id } },
+            { expertId: user.id, expertStatus: "ACCEPTED" },
+          ],
+          status: { in: ["IN_PROGRESS", "SCHEDULED", "INSTRUCTOR_REQUESTED"] },
         },
         select: {
           id: true,
@@ -1553,18 +1506,44 @@ export default async function DashboardPage() {
         take: 6,
       }),
       prisma.topicDefense.count({
-        where: { expertId: user.id, expertStatus: "PENDING" },
+        where: {
+          expertId: user.id,
+          expertStatus: "PENDING",
+          status: { notIn: ["PASSED", "CONDITIONAL_PASSED"] },
+        },
       }),
       prisma.topicDefense.count({
         where: {
           status: "CONDITIONAL_PASSED",
           conditionCleared: false,
-          group: { advisorId: user.id },
+          OR: [
+            {
+              group: { advisorId: user.id },
+              advisorClearedAt: null,
+              OR: [
+                { requireAdvisorClearance: true },
+                {
+                  requireAdvisorClearance: false,
+                  requireExpertClearance: false,
+                  requireInstructorClearance: false,
+                },
+              ],
+            },
+            {
+              expertId: user.id,
+              requireExpertClearance: true,
+              expertClearedAt: null,
+            },
+          ],
         },
       }),
     ]);
 
     const defenseActionCount = expertPendingCount + conditionalPendingCount;
+    const missingSignature = !user.savedSignatureUrl;
+    const missingExpertise = !user.expertise?.trim();
+    const totalPendingActions =
+      pendingRequests.length + defenseActionCount + pendingReviewsTotalCount;
 
     return (
       <div className="space-y-6">
@@ -1572,27 +1551,68 @@ export default async function DashboardPage() {
           <div className="flex items-center gap-2">
             <span className="w-2.5 h-2.5 rounded-full bg-purple-600" />
             <span className="text-xs font-bold text-purple-700 uppercase tracking-wider">
-              ศูนย์ให้คำปรึกษาและกรรมการผู้เชี่ยวชาญ (Advisor & Specialist Cockpit)
+              อาจารย์ (ที่ปรึกษา / กรรมการผู้เชี่ยวชาญ)
             </span>
           </div>
           <h2 className="text-2xl font-black text-slate-800 tracking-tight mt-0.5">
-            แดชบอร์ดอาจารย์ที่ปรึกษา & ผู้เชี่ยวชาญ
+            แดชบอร์ดอาจารย์
           </h2>
           <p className="text-xs text-slate-500 mt-1">
-            กลั่นกรองเอกสารขั้นต้น (Tier 1) • ตอบรับที่ปรึกษาและกรรมการผู้เชี่ยวชาญ • ติดตามตารางนัดสอบหัวข้อ
+            รวมงานที่ต้องตัดสินใจวันนี้ • คิวตรวจเอกสาร • ตารางนัดสอบที่ปรึกษาและผู้เชี่ยวชาญ
           </p>
         </div>
 
-        {renderDeptHeadBanner()}
+        {/* Setup Readiness Strip (auto-hides once both signature and expertise are saved) */}
+        {(missingSignature || missingExpertise) && (
+          <div className="p-3.5 rounded-2xl bg-indigo-50/90 border border-indigo-200 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-2.5 text-indigo-950">
+              <Sparkles className="w-4 h-4 text-indigo-600 shrink-0" />
+              <div>
+                <span className="font-bold">แนะนำตั้งค่าโปรไฟล์ให้พร้อมใช้งาน: </span>
+                <span className="text-indigo-800">
+                  {[
+                    missingSignature ? "ยังไม่ได้บันทึกลายเซ็นอิเล็กทรอนิกส์ส่วนตัว" : null,
+                    missingExpertise ? "ยังไม่ได้ระบุความเชี่ยวชาญในทำเนียบอาจารย์" : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" • ")}
+                </span>
+              </div>
+            </div>
+            <Link
+              href="/settings"
+              className="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shrink-0 transition"
+            >
+              ตั้งค่าตอนนี้ →
+            </Link>
+          </div>
+        )}
 
         {/* Top Metric Cards (4 Columns) */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <Link
-            href="/review/tier1"
-            className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs hover:border-purple-300 hover:shadow-sm transition-all group"
+            href="/advisor/requests"
+            className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs hover:border-rose-300 hover:shadow-sm transition-all group"
           >
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-slate-500">รอตรวจเอกสาร (Tier 1)</span>
+              <span className="text-xs font-bold text-slate-500">คำขอเป็นที่ปรึกษาใหม่</span>
+              {pendingRequests.length > 0 && (
+                <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse" />
+              )}
+            </div>
+            <div className="text-3xl font-black text-rose-600 mt-2">{pendingRequests.length}</div>
+            <p className="text-xs text-slate-400 mt-1 group-hover:text-rose-600 transition flex items-center gap-1">
+              <span>{pendingRequests.length > 0 ? "รอลงนาม ทค.1 (ด่าน 1/3)" : "ไม่มีคำขอค้าง"}</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </p>
+          </Link>
+
+          <Link
+            href="/review/tier1"
+            className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs hover:border-amber-300 hover:shadow-sm transition-all group"
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-slate-500">รอตรวจเอกสาร (บทที่ 1–5 / ทค.2)</span>
               <span
                 className={`w-2.5 h-2.5 rounded-full ${
                   pendingReviewsTotalCount > 0 ? "bg-amber-500 animate-pulse" : "bg-slate-300"
@@ -1600,43 +1620,27 @@ export default async function DashboardPage() {
               />
             </div>
             <div className="text-3xl font-black text-amber-600 mt-2">{pendingReviewsTotalCount}</div>
-            <p className="text-xs text-slate-400 mt-1 group-hover:text-purple-600 transition flex items-center gap-1">
+            <p className="text-xs text-slate-400 mt-1 group-hover:text-amber-700 transition flex items-center gap-1">
               <span>{pendingReviewsTotalCount > 0 ? "คลิกเพื่อเปิดคิวตรวจ" : "ไม่มีเอกสารค้าง"}</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </p>
           </Link>
 
           <Link
-            href="/advisor/requests"
-            className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs hover:border-amber-300 hover:shadow-sm transition-all group"
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-slate-500">คำขอเป็นที่ปรึกษาใหม่</span>
-              {pendingRequests.length > 0 && (
-                <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse" />
-              )}
-            </div>
-            <div className="text-3xl font-black text-slate-800 mt-2">{pendingRequests.length}</div>
-            <p className="text-xs text-slate-400 mt-1">
-              {pendingRequests.length > 0 ? "⚠️ มีคำขอรอยืนยัน (ด่าน 1/3)" : "ไม่มีคำขอค้าง"}
-            </p>
-          </Link>
-
-          <Link
             href="/defense"
-            className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs hover:border-indigo-300 hover:shadow-sm transition-all group"
+            className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs hover:border-violet-300 hover:shadow-sm transition-all group"
           >
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-slate-500">คำเชิญผู้เชี่ยวชาญ & สอบหัวข้อ</span>
+              <span className="text-xs font-bold text-slate-500">คำเชิญสอบ & รับรองงานแก้</span>
               <span
                 className={`w-2.5 h-2.5 rounded-full ${
-                  defenseActionCount > 0 ? "bg-indigo-600 animate-pulse" : "bg-slate-300"
+                  defenseActionCount > 0 ? "bg-violet-600 animate-pulse" : "bg-slate-300"
                 }`}
               />
             </div>
-            <div className="text-3xl font-black text-indigo-600 mt-2">{defenseActionCount}</div>
+            <div className="text-3xl font-black text-violet-700 mt-2">{defenseActionCount}</div>
             <p className="text-xs text-slate-400 mt-1">
-              เชิญสอบ {expertPendingCount} • รอรับรองเงื่อนไข {conditionalPendingCount}
+              เชิญสอบ {expertPendingCount} • รับรองเงื่อนไข {conditionalPendingCount}
             </p>
           </Link>
 
@@ -1653,58 +1657,129 @@ export default async function DashboardPage() {
           </Link>
         </div>
 
-        {/* Main 2-Column Split Layout (LG 7 : 5) */}
+        {/* Main 2-Column Action-First Split Layout (LG 7 : 5) */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left Column (7 cols): Dual-Mode Review Desk */}
-          <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-            {pendingReviews.length > 0 ? (
-              <div>
-                <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
+          {/* Left Column (7 cols): Unified My Action Queue */}
+          <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-5">
+            {totalPendingActions > 0 ? (
+              <>
+                <div className="flex items-center justify-between pb-3 border-b border-slate-100">
                   <div className="flex items-center gap-2">
-                    <Clock className="w-4 h-4 text-purple-600" />
-                    <h3 className="text-sm font-bold text-slate-800">
-                      รายการรอการพิจารณาล่าสุด ({pendingReviewsTotalCount} รายการ)
+                    <Clock className="w-4 h-4 text-indigo-600" />
+                    <h3 className="text-sm font-black text-slate-800">
+                      คิวงานที่ต้องดำเนินการตอนนี้ ({totalPendingActions} รายการ)
                     </h3>
                   </div>
-                  <Link
-                    href="/review/tier1"
-                    className="text-xs text-purple-700 font-bold hover:underline flex items-center gap-1"
-                  >
-                    ดูทั้งหมด <ArrowRight className="w-3.5 h-3.5" />
-                  </Link>
                 </div>
 
-                <div className="space-y-2.5">
-                  {pendingReviews.map((item) => (
-                    <div
-                      key={item.id}
-                      className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 hover:bg-slate-50 transition-colors flex items-center justify-between gap-3 text-xs"
-                    >
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 mb-0.5">
-                          <span className="text-[10px] font-black px-2 py-0.2 rounded bg-purple-100 text-purple-800">
-                            {item.group?.projectCode || "รอรหัส"}
-                          </span>
-                          <span className="font-bold text-slate-800 truncate">
-                            {item.task?.title || "เอกสารโครงงาน"}
-                            {item.weekNumber ? ` (สัปดาห์ที่ ${item.weekNumber})` : ""}
-                          </span>
-                        </div>
-                        <p className="text-[11px] text-slate-500 truncate">
-                          {item.group.titleTh} • ผู้ส่ง: {item.submittedBy?.name || "นักศึกษา"}
-                        </p>
-                      </div>
-
+                {/* 1) Urgent Advisor Requests */}
+                {pendingRequests.length > 0 && (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-bold text-rose-700 flex items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
+                        คำขอเป็นที่ปรึกษา & ลงนาม ทค.1 ({pendingRequests.length})
+                      </span>
                       <Link
-                        href="/review/tier1"
-                        className="px-3.5 py-1.5 rounded-lg text-xs font-bold text-white bg-purple-600 hover:bg-purple-700 transition shrink-0 shadow-2xs"
+                        href="/advisor/requests"
+                        className="font-bold text-rose-700 hover:underline flex items-center gap-1"
                       >
-                        พิจารณา
+                        จัดการทั้งหมด <ArrowRight className="w-3 h-3" />
                       </Link>
                     </div>
-                  ))}
-                </div>
-              </div>
+                    {pendingRequests.slice(0, 3).map((req) => (
+                      <div
+                        key={req.id}
+                        className="p-3 rounded-xl border border-rose-200 bg-rose-50/40 flex items-center justify-between gap-3 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[10px] font-black px-2 py-0.5 rounded bg-white border border-rose-200 text-rose-800 font-mono">
+                              {req.projectCode || "NEW"}
+                            </span>
+                            <span className="font-bold text-slate-800 truncate">{req.titleTh}</span>
+                          </div>
+                          <p className="text-[11px] text-slate-500 truncate mt-0.5">
+                            สมาชิก: {req.members.map((m: any) => m.user?.name).join(", ")}
+                          </p>
+                        </div>
+                        <Link
+                          href="/advisor/requests"
+                          className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs shrink-0 transition"
+                        >
+                          ไปลงนาม ทค.1
+                        </Link>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* 2) Defense Invites & Conditional Clearances */}
+                {defenseActionCount > 0 && (
+                  <div className="p-3.5 rounded-xl border border-violet-200 bg-violet-50/60 flex items-center justify-between gap-3 text-xs">
+                    <div className="space-y-0.5">
+                      <span className="font-bold text-violet-950 block">
+                        งานสอบหัวข้อรอดำเนินการ ({defenseActionCount} รายการ)
+                      </span>
+                      <p className="text-[11px] text-violet-800">
+                        คำเชิญผู้เชี่ยวชาญ {expertPendingCount} รายการ • รอรับรองงานแก้เงื่อนไข {conditionalPendingCount} กลุ่ม
+                      </p>
+                    </div>
+                    <Link
+                      href="/defense"
+                      className="px-3.5 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-700 text-white font-bold text-xs shrink-0 transition"
+                    >
+                      เปิดหน้าสอบ
+                    </Link>
+                  </div>
+                )}
+
+                {/* 3) Tier 1 Document Review Queue */}
+                {pendingReviews.length > 0 && (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-bold text-amber-800 flex items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full bg-amber-500" />
+                        เอกสารรอตรวจขั้นต้น ({pendingReviewsTotalCount})
+                      </span>
+                      <Link
+                        href="/review/tier1"
+                        className="font-bold text-purple-700 hover:underline flex items-center gap-1"
+                      >
+                        ดูคิวทั้งหมด <ArrowRight className="w-3 h-3" />
+                      </Link>
+                    </div>
+                    {pendingReviews.map((item) => (
+                      <div
+                        key={item.id}
+                        className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 hover:bg-slate-50 transition-colors flex items-center justify-between gap-3 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 mb-0.5">
+                            <span className="text-[10px] font-black px-2 py-0.2 rounded bg-purple-100 text-purple-800">
+                              {item.group?.projectCode || "รอรหัส"}
+                            </span>
+                            <span className="font-bold text-slate-800 truncate">
+                              {item.task?.title || "เอกสารโครงงาน"}
+                              {item.weekNumber ? ` (สัปดาห์ที่ ${item.weekNumber})` : ""}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-500 truncate">
+                            {item.group.titleTh} • ผู้ส่ง: {item.submittedBy?.name || "นักศึกษา"}
+                          </p>
+                        </div>
+
+                        <Link
+                          href="/review/tier1"
+                          className="px-3.5 py-1.5 rounded-lg text-xs font-bold text-white bg-purple-600 hover:bg-purple-700 transition shrink-0 shadow-2xs"
+                        >
+                          พิจารณา
+                        </Link>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
             ) : (
               <div>
                 <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
@@ -1715,7 +1790,7 @@ export default async function DashboardPage() {
                     </h3>
                   </div>
                   <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200">
-                    ไม่มีงานค้างรอตรวจ ✓
+                    เคลียร์งานค้างครบทั้งหมดแล้ว ✓
                   </span>
                 </div>
 
@@ -1772,57 +1847,16 @@ export default async function DashboardPage() {
                   </div>
                 ) : (
                   <div className="text-center py-8 text-xs text-slate-400 space-y-1">
-                    <p>ยังไม่มีประวัติการพิจารณาเอกสารในระบบ</p>
-                    <p className="text-[11px]">เมื่อนักศึกษาส่งงานเข้ามา คิวตรวจจะปรากฏที่นี่</p>
+                    <p>ไม่มีงานค้างรอดำเนินการในขณะนี้</p>
+                    <p className="text-[11px]">เมื่อนักศึกษาส่งคำขอหรือเอกสารเข้ามา ระบบจะแสดงที่นี่ทันที</p>
                   </div>
                 )}
               </div>
             )}
           </div>
 
-          {/* Right Column (5 cols): Alerts, Defense Appointments (Advisor + Expert), & Advised Groups */}
+          {/* Right Column (5 cols): Upcoming Defense Appointments & Group Health */}
           <div className="lg:col-span-5 space-y-4">
-            {pendingRequests.length > 0 && (
-              <div className="p-4 rounded-2xl bg-amber-50 border border-amber-300 flex items-start justify-between gap-3 shadow-2xs">
-                <div>
-                  <div className="flex items-center gap-1.5 text-amber-950 font-bold text-xs mb-1">
-                    <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse" />
-                    <span>คำขอเป็นที่ปรึกษา ({pendingRequests.length} กลุ่ม)</span>
-                  </div>
-                  <p className="text-[11px] text-amber-800 leading-relaxed">
-                    มีกลุ่มนักศึกษายื่นขอแต่งตั้งท่านเป็นที่ปรึกษา (ผ่านด่าน 1/3 ของ ทค.1 เมื่อกดยอมรับ)
-                  </p>
-                </div>
-                <Link
-                  href="/advisor/requests"
-                  className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shrink-0 shadow-2xs"
-                >
-                  ตอบรับ
-                </Link>
-              </div>
-            )}
-
-            {defenseActionCount > 0 && (
-              <div className="p-4 rounded-2xl bg-indigo-50 border border-indigo-200 flex items-start justify-between gap-3 shadow-2xs">
-                <div>
-                  <div className="flex items-center gap-1.5 text-indigo-950 font-bold text-xs mb-1">
-                    <Sparkles className="w-4 h-4 text-indigo-600 shrink-0" />
-                    <span>
-                      งานสอบหัวข้อรอดำเนินการ ({defenseActionCount} รายการ)
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-indigo-800 leading-relaxed">
-                    คำเชิญผู้เชี่ยวชาญ {expertPendingCount} รายการ • รอรับรองงานแก้ตามเงื่อนไข {conditionalPendingCount} กลุ่ม
-                  </p>
-                </div>
-                <Link
-                  href="/defense"
-                  className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shrink-0 shadow-2xs"
-                >
-                  เปิดดู
-                </Link>
-              </div>
-            )}
 
             {/* Upcoming Defense Appointments (Both as Advisor and as Expert!) */}
             <div className="bg-white rounded-2xl border border-purple-200 p-5 shadow-xs space-y-3">
@@ -1868,7 +1902,11 @@ export default async function DashboardPage() {
                               {isMyAdvisee ? "👨‍🏫 ที่ปรึกษา" : "🎓 ผู้เชี่ยวชาญ"}
                             </span>
                             <span className="text-[10px] font-semibold text-slate-500">
-                              {ud.status === "SCHEDULED" ? "ยืนยันตารางแล้ว" : "รอประจำวิชาเคาะวัน"}
+                              {ud.status === "IN_PROGRESS"
+                                ? "🎙️ กำลังสอบ"
+                                : ud.status === "SCHEDULED"
+                                ? "อนุญาตสอบแล้ว"
+                                : "รออนุญาตสอบ"}
                             </span>
                           </div>
                           <p className="font-semibold text-slate-800 truncate mt-1">
@@ -1932,12 +1970,16 @@ export default async function DashboardPage() {
                         ? g.submissions[0]?.task?.title || "เริ่มทำบทที่ 1"
                         : def?.status === "CONDITIONAL_PASSED"
                         ? "⚠️ รอท่านรับรองงานแก้เงื่อนไข"
+                        : def?.status === "IN_PROGRESS"
+                        ? "🎙️ กำลังสอบหัวข้อ (ส่งความเห็น)"
                         : def?.status === "SCHEDULED"
-                        ? "📅 นัดสอบหัวข้อแล้ว"
+                        ? "📅 อนุญาตสอบแล้ว"
                         : tk1 === "APPROVED"
                         ? "ทค.1 ครบ 3/3 • รอนัดสอบ"
                         : tk1 === "PENDING_DEPT_HEAD"
                         ? "ทค.1: รอหัวหน้าแผนก (3/3)"
+                        : tk1 === "INSTRUCTOR_APPROVED"
+                        ? "ทค.1: ผ่าน 2/3 (รอนักศึกษาส่ง 3/3)"
                         : tk1 === "PENDING_INSTRUCTOR"
                         ? "ทค.1: รอประจำวิชา (2/3)"
                         : tk1.startsWith("CHANGES_REQUESTED")
@@ -2116,7 +2158,7 @@ export default async function DashboardPage() {
       }),
       prisma.topicDefense.findMany({
         where: {
-          status: { in: ["SCHEDULED", "INSTRUCTOR_REQUESTED"] },
+          status: { in: ["IN_PROGRESS", "SCHEDULED", "INSTRUCTOR_REQUESTED"] },
           group: instructorScope,
         },
         select: {
@@ -2159,6 +2201,10 @@ export default async function DashboardPage() {
       (g) => g.topicDefense?.status === "PASSED" && g.submissions.length >= 5
     ).length;
 
+    const missingSignature = !user.savedSignatureUrl;
+    const totalInstructorActions =
+      tk1PendingInstructorCount + readyOrScheduledDefenseCount + tier2PendingTotalCount;
+
     return (
       <div className="space-y-6">
         <div>
@@ -2176,7 +2222,26 @@ export default async function DashboardPage() {
           </p>
         </div>
 
-        {renderDeptHeadBanner()}
+        {/* Setup Readiness Strip (auto-hides once personal e-signature is saved) */}
+        {missingSignature && (
+          <div className="p-3.5 rounded-2xl bg-indigo-50/90 border border-indigo-200 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-2.5 text-indigo-950">
+              <Sparkles className="w-4 h-4 text-indigo-600 shrink-0" />
+              <div>
+                <span className="font-bold">แนะนำตั้งค่าลายเซ็นส่วนตัวล่วงหน้า: </span>
+                <span className="text-indigo-800">
+                  ยังไม่ได้บันทึกลายเซ็นอิเล็กทรอนิกส์ส่วนตัว (ช่วยให้ลงนาม ทค.1 ได้ทันทีไม่ต้องวาดใหม่)
+                </span>
+              </div>
+            </div>
+            <Link
+              href="/settings"
+              className="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shrink-0 transition"
+            >
+              ตั้งค่าลายเซ็น →
+            </Link>
+          </div>
+        )}
 
         {/* Top Metric Cards (4 Columns) */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -2326,58 +2391,110 @@ export default async function DashboardPage() {
           </div>
         </div>
 
-        {/* Main 2-Column Split Layout (LG 7 : 5) */}
+        {/* Main 2-Column Action-First Split Layout (LG 7 : 5) */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left Column (7 cols): Dual-Mode Final Approvals Desk */}
-          <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-            {tier2Pending.length > 0 ? (
-              <div>
-                <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
+          {/* Left Column (7 cols): Unified Instructor Action Queue */}
+          <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-5">
+            {totalInstructorActions > 0 ? (
+              <>
+                <div className="flex items-center justify-between pb-3 border-b border-slate-100">
                   <div className="flex items-center gap-2">
-                    <Clock className="w-4 h-4 text-blue-600" />
-                    <h3 className="text-sm font-bold text-slate-800">
-                      รายการรอพิจารณาอนุมัติล่าสุด ({tier2PendingTotalCount} รายการ)
+                    <Clock className="w-4 h-4 text-indigo-600" />
+                    <h3 className="text-sm font-black text-slate-800">
+                      คิวงานที่ต้องดำเนินการตอนนี้ ({totalInstructorActions} รายการ)
                     </h3>
                   </div>
-                  <Link
-                    href="/review/tier2"
-                    className="text-xs text-blue-600 font-bold hover:underline flex items-center gap-1"
-                  >
-                    ดูคิวตรวจทั้งหมด <ArrowRight className="w-3.5 h-3.5" />
-                  </Link>
                 </div>
 
-                <div className="space-y-2.5">
-                  {tier2Pending.map((item) => (
-                    <div
-                      key={item.id}
-                      className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 hover:bg-slate-50 transition-colors flex items-center justify-between gap-3 text-xs"
+                {/* 1) Urgent TK1 Approvals (Tier 2/3) */}
+                {tk1PendingInstructorCount > 0 && (
+                  <div className="p-3.5 rounded-xl border border-amber-200 bg-amber-50/60 flex items-center justify-between gap-3 text-xs">
+                    <div className="space-y-0.5">
+                      <span className="font-bold text-amber-950 flex items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
+                        <span>คำร้องแบบ ทค.1 รออาจารย์ประจำวิชาลงนาม ({tk1PendingInstructorCount} กลุ่ม)</span>
+                      </span>
+                      <p className="text-[11px] text-amber-800">
+                        กลุ่มที่อาจารย์ที่ปรึกษาตอบรับแล้ว รอท่านตรวจสอบและลงนามส่งต่อหัวหน้าแผนก (ด่าน 2/3)
+                      </p>
+                    </div>
+                    <Link
+                      href="/defense"
+                      className="px-3.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shrink-0 transition"
                     >
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 mb-0.5">
-                          <span className="text-[10px] font-black px-2 py-0.2 rounded bg-blue-100 text-blue-800">
-                            {item.group?.projectCode || "รอรหัส"}
-                          </span>
-                          <span className="font-bold text-slate-800 truncate">
-                            {item.task?.title || "เอกสารโครงงาน"}
-                            {item.weekNumber ? ` (สัปดาห์ที่ ${item.weekNumber})` : ""}
-                          </span>
-                        </div>
-                        <p className="text-[11px] text-slate-500 truncate">
-                          {item.group.titleTh} • ที่ปรึกษา: {item.group.advisor?.name || "-"}
-                        </p>
-                      </div>
+                      ลงนาม ทค.1
+                    </Link>
+                  </div>
+                )}
 
+                {/* 2) Defense Scheduling & Grading Queue */}
+                {readyOrScheduledDefenseCount > 0 && (
+                  <div className="p-3.5 rounded-xl border border-indigo-200 bg-indigo-50/60 flex items-center justify-between gap-3 text-xs">
+                    <div className="space-y-0.5">
+                      <span className="font-bold text-indigo-950 block">
+                        กลุ่มที่ผ่าน ทค.1 แล้ว รอจัดสอบ / ลงผลสอบ ({readyOrScheduledDefenseCount} กลุ่ม)
+                      </span>
+                      <p className="text-[11px] text-indigo-800">
+                        กำหนดตารางสอบ อนุญาตสอบ หรือบันทึกผลการสอบนำเสนอหัวข้อของสาขา
+                      </p>
+                    </div>
+                    <Link
+                      href="/defense"
+                      className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shrink-0 transition"
+                    >
+                      จัดการคิวสอบ
+                    </Link>
+                  </div>
+                )}
+
+                {/* 3) Tier 2 Document Approvals */}
+                {tier2Pending.length > 0 && (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-bold text-blue-800 flex items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full bg-blue-600" />
+                        เอกสารรออนุมัติผลสมบูรณ์ Tier 2 ({tier2PendingTotalCount})
+                      </span>
                       <Link
                         href="/review/tier2"
-                        className="px-3.5 py-1.5 rounded-lg text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 transition shrink-0 shadow-2xs"
+                        className="text-xs text-blue-600 font-bold hover:underline flex items-center gap-1"
                       >
-                        พิจารณา
+                        ดูคิวตรวจทั้งหมด <ArrowRight className="w-3.5 h-3.5" />
                       </Link>
                     </div>
-                  ))}
-                </div>
-              </div>
+                    <div className="space-y-2">
+                      {tier2Pending.map((item) => (
+                        <div
+                          key={item.id}
+                          className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 hover:bg-slate-50 transition-colors flex items-center justify-between gap-3 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 mb-0.5">
+                              <span className="text-[10px] font-black px-2 py-0.2 rounded bg-blue-100 text-blue-800">
+                                {item.group?.projectCode || "รอรหัส"}
+                              </span>
+                              <span className="font-bold text-slate-800 truncate">
+                                {item.task?.title || "เอกสารโครงงาน"}
+                                {item.weekNumber ? ` (สัปดาห์ที่ ${item.weekNumber})` : ""}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-slate-500 truncate">
+                              {item.group.titleTh} • ที่ปรึกษา: {item.group.advisor?.name || "-"}
+                            </p>
+                          </div>
+
+                          <Link
+                            href="/review/tier2"
+                            className="px-3.5 py-1.5 rounded-lg text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 transition shrink-0 shadow-2xs"
+                          >
+                            พิจารณา
+                          </Link>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </>
             ) : (
               <div>
                 <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
@@ -2388,7 +2505,7 @@ export default async function DashboardPage() {
                     </h3>
                   </div>
                   <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200">
-                    ไม่มีงานค้างรออนุมัติ ✓
+                    เคลียร์งานค้างครบทั้งหมดแล้ว ✓
                   </span>
                 </div>
 
@@ -2445,66 +2562,53 @@ export default async function DashboardPage() {
                   </div>
                 ) : (
                   <div className="text-center py-8 text-xs text-slate-400 space-y-1">
-                    <p>ยังไม่มีประวัติการอนุมัติผลสมบูรณ์ในระบบ</p>
-                    <p className="text-[11px]">เมื่อเอกสารผ่านที่ปรึกษา คิวจะถูกส่งมาที่นี่</p>
+                    <p>ไม่มีงานค้างรอดำเนินการในขณะนี้</p>
+                    <p className="text-[11px]">เมื่อนักศึกษาส่ง ทค.1 หรือเอกสารผ่านที่ปรึกษา คิวจะปรากฏที่นี่ทันที</p>
                   </div>
                 )}
               </div>
             )}
           </div>
 
-          {/* Right Column (5 cols): TK1 & Defense Alerts, Scheduled Defenses & Radar */}
+          {/* Right Column (5 cols): Scheduled Defenses & Delinquency Radar */}
           <div className="lg:col-span-5 space-y-4">
-            {(tk1PendingInstructorCount > 0 || readyOrScheduledDefenseCount > 0) && (
-              <div className="p-4 rounded-2xl bg-amber-50 border border-amber-300 flex items-start justify-between gap-3 shadow-2xs">
-                <div>
-                  <div className="flex items-center gap-1.5 text-amber-950 font-bold text-xs mb-1">
-                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-                    <span>
-                      งาน ทค.1 & สอบหัวข้อในสาขา ({tk1PendingInstructorCount + readyOrScheduledDefenseCount} กลุ่ม)
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-amber-800 leading-relaxed">
-                    รอตรวจ ทค.1 จำนวน {tk1PendingInstructorCount} กลุ่ม • ผ่าน ทค.1 รอจัดสอบ/ลงผล {readyOrScheduledDefenseCount} กลุ่ม
-                  </p>
+            {/* Upcoming Defense Schedule */}
+            <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3">
+              <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+                <div className="flex items-center gap-1.5">
+                  <Calendar className="w-3.5 h-3.5 text-blue-600" />
+                  <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+                    ตารางนัดสอบ / คำขอวันสอบในสาขา
+                  </h4>
                 </div>
-                <Link
-                  href="/defense"
-                  className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shrink-0 shadow-2xs"
-                >
-                  จัดการ
+                <Link href="/defense" className="text-xs text-blue-600 font-bold hover:underline">
+                  ดูคิวสอบ →
                 </Link>
               </div>
-            )}
 
-            {/* Upcoming Defense Schedule */}
-            {upcomingDefenses.length > 0 && (
-              <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3">
-                <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-                  <div className="flex items-center gap-1.5">
-                    <Calendar className="w-3.5 h-3.5 text-blue-600" />
-                    <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
-                      ตารางนัดสอบ / คำขอวันสอบในสาขา
-                    </h4>
-                  </div>
-                  <Link href="/defense" className="text-xs text-blue-600 font-bold hover:underline">
-                    ดูคิวสอบ →
-                  </Link>
+              {upcomingDefenses.length === 0 ? (
+                <div className="py-5 text-center text-xs text-slate-400">
+                  ยังไม่มีตารางนัดสอบหรือคำขอวันสอบในสาขาขณะนี้
                 </div>
-
+              ) : (
                 <div className="space-y-2">
                   {upcomingDefenses.map((d) => {
                     const dt = d.scheduledDate || d.proposedDate;
                     return (
-                      <div
+                      <Link
                         key={d.id}
-                        className="p-2.5 rounded-xl bg-blue-50/40 border border-blue-100 text-xs flex items-center justify-between gap-2"
+                        href="/defense"
+                        className="p-2.5 rounded-xl bg-blue-50/40 hover:bg-blue-50 border border-blue-100 text-xs flex items-center justify-between gap-2 transition block"
                       >
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5">
                             <span className="font-bold text-blue-900">{d.group?.projectCode || "-"}</span>
                             <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-white text-indigo-700 border border-indigo-200">
-                              {d.status === "SCHEDULED" ? "เคาะตารางแล้ว" : "ยื่นขอวันสอบ"}
+                              {d.status === "IN_PROGRESS"
+                                ? "🎙️ กำลังสอบ"
+                                : d.status === "SCHEDULED"
+                                ? "อนุญาตสอบแล้ว"
+                                : "ยื่นขอวันสอบ"}
                             </span>
                           </div>
                           <p className="text-slate-700 font-semibold truncate mt-0.5">
@@ -2512,20 +2616,22 @@ export default async function DashboardPage() {
                           </p>
                           <p className="text-[11px] text-slate-500 mt-0.5">ห้องสอบ: {d.room || "-"}</p>
                         </div>
-                        <span className="text-[11px] font-bold text-blue-700 shrink-0">
+                        <span className="text-[11px] font-bold text-blue-700 shrink-0 text-right">
                           {dt
-                            ? new Date(dt).toLocaleDateString("th-TH", {
+                            ? new Date(dt).toLocaleString("th-TH", {
                                 day: "numeric",
                                 month: "short",
+                                hour: "2-digit",
+                                minute: "2-digit",
                               })
                             : "-"}
                         </span>
-                      </div>
+                      </Link>
                     );
                   })}
                 </div>
-              </div>
-            )}
+              )}
+            </div>
 
             {/* At-Risk & Delinquency Radar Card */}
             <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3">
@@ -2720,7 +2826,7 @@ export default async function DashboardPage() {
                 โครงสร้างหลักสูตรและอาจารย์ประจำวิชาทั้ง 5 สาขา (ปวช. 18 สัปดาห์ / ปวส. 15 สัปดาห์)
               </h3>
               <p className="text-xs text-slate-500">
-                สามารถเปลี่ยนตัวอาจารย์ประจำวิชาแต่ละสาขา ตำแหน่งหัวหน้าแผนก และโหมดการนัดสอบได้ที่หน้าจัดการคณาจารย์
+                สามารถเปลี่ยนตัวอาจารย์ประจำวิชาแต่ละสาขา และตำแหน่งหัวหน้าแผนก ได้ที่หน้าจัดการคณาจารย์
               </p>
             </div>
             <Link
@@ -2751,11 +2857,12 @@ export default async function DashboardPage() {
                   ประจำวิชา: <strong>{tr.instructor?.name || "ยังไม่กำหนด"}</strong>
                   {tr.instructor?.isDepartmentHead ? " (หัวหน้าแผนก)" : ""}
                 </p>
-                <span className="text-[10px] font-semibold text-indigo-700 block">
-                  โหมดสอบ:{" "}
-                  {tr.defenseSchedulingMode === "INSTRUCTOR_FIRST"
-                    ? "ประจำวิชานัดให้"
-                    : "นักศึกษานัดสอบเอง"}
+                <span
+                  className={`text-[10px] font-semibold block ${
+                    tr.isTopicDefenseOpen !== false ? "text-emerald-700" : "text-slate-500"
+                  }`}
+                >
+                  สอบหัวข้อ: {tr.isTopicDefenseOpen !== false ? "เปิดรับคำร้อง" : "ปิดรับชั่วคราว"}
                 </span>
               </div>
             ))}

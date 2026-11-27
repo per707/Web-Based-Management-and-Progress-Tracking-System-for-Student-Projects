@@ -64,6 +64,7 @@ export default async function DeptHeadApprovalsPage() {
 
   return (
     <DeptHeadApprovalsClient
+      signerName={user.name}
       pendingGroups={pendingGroups}
       reviewedGroups={reviewedGroups}
     />

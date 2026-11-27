@@ -1,9 +1,9 @@
 import { getCurrentUser } from "@/lib/auth";
 import { getActiveTermWithTracks } from "@/lib/academic";
-import { getProgramLevelLabel, isSuperAdmin, isDepartmentHeadUser } from "@/lib/permissions";
+import { getProgramLevelLabel, isSuperAdmin } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { updateTrackScheduleAction, extendWeekDeadlineAction } from "@/actions/scheduleActions";
-import { Calendar, Clock, Sliders } from "lucide-react";
+import { Calendar, Clock } from "lucide-react";
 import { isWithinInterval, isPast } from "date-fns";
 import Link from "next/link";
 
@@ -13,13 +13,13 @@ export default async function ScheduleManagementPage({
   searchParams?: Promise<{ trackId?: string }>;
 }) {
   const user = await getCurrentUser();
-  if (!user || (user.role !== "INSTRUCTOR" && !isSuperAdmin(user) && !isDepartmentHeadUser(user))) {
+  if (!user || (user.role !== "INSTRUCTOR" && !isSuperAdmin(user))) {
     return <div className="p-8 text-center text-slate-500">เฉพาะอาจารย์ประจำวิชาหรือผู้ดูแลระบบเท่านั้น</div>;
   }
 
   const activeTerm = await getActiveTermWithTracks();
   const allTracks = activeTerm?.tracks ?? [];
-  const canViewAllTracks = isSuperAdmin(user) || isDepartmentHeadUser(user);
+  const canViewAllTracks = isSuperAdmin(user);
 
   const visibleTracks = canViewAllTracks
     ? allTracks
@@ -59,7 +59,7 @@ export default async function ScheduleManagementPage({
             </span>
           </div>
           <h2 className="text-2xl font-black text-slate-800 tracking-tight mt-0.5">
-            ตั้งค่ารอบสัปดาห์ ทค.2 ({selectedTrack.totalWeeks} สัปดาห์) & โหมดนัดสอบ
+            ตั้งค่ารอบสัปดาห์ ทค.2 ({selectedTrack.totalWeeks} สัปดาห์)
           </h2>
           <p className="text-xs text-slate-500 mt-1">
             ภาคเรียน {activeTerm?.semester || 1}/{activeTerm?.academicYear || "2569"} •{" "}
@@ -96,7 +96,7 @@ export default async function ScheduleManagementPage({
         <h3 className="text-sm font-bold text-slate-800 mb-3 flex items-center gap-2">
           <Calendar className="w-4 h-4 text-emerald-600" />
           <span>
-            กำหนดวันเปิดภาคเรียน & โหมดการนัดสอบ ({getProgramLevelLabel(selectedTrack.level)}{" "}
+            กำหนดวันเปิดภาคเรียน ({getProgramLevelLabel(selectedTrack.level)}{" "}
             {selectedTrack.majorName})
           </span>
         </h3>
@@ -144,21 +144,6 @@ export default async function ScheduleManagementPage({
               required
               className="text-xs p-2.5 rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
             />
-          </div>
-
-          <div className="min-w-[260px]">
-            <label className="block text-xs font-bold text-slate-600 mb-1">
-              <Sliders className="w-3 h-3 inline mr-1" />
-              โหมดการนัดสอบของสาขานี้:
-            </label>
-            <select
-              name="defenseSchedulingMode"
-              defaultValue={selectedTrack.defenseSchedulingMode}
-              className="w-full text-xs p-2.5 rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500 font-medium"
-            >
-              <option value="INSTRUCTOR_FIRST">อาจารย์นัดรอบปกติเอง (ไม่ผ่าน/ไม่ทันค่อยนัดใหม่)</option>
-              <option value="STUDENT_BOOKING">ให้นักศึกษาเชิญผู้เชี่ยวชาญและนัดสอบเอง</option>
-            </select>
           </div>
 
           <button

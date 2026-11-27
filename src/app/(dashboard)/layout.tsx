@@ -3,6 +3,7 @@ import { isDepartmentHeadUser, isSuperAdmin } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { getCachedTaskCategories } from "@/lib/masterData";
 import { DashboardShell } from "@/components/DashboardShell";
+import { AutoRefreshListener } from "@/components/AutoRefreshListener";
 import { evaluateTaskAvailability, TaskStatusInfo } from "@/lib/workflow";
 import { redirect } from "next/navigation";
 
@@ -16,6 +17,13 @@ export default async function DashboardLayout({
     redirect("/login");
   }
 
+  const studentOrAdvisorGroup =
+    user.role === "STUDENT"
+      ? user.groupMemberships[0]?.group || null
+      : user.role === "ADVISOR"
+      ? user.advisedGroups[0] || null
+      : null;
+
   // Fire independent queries concurrently with Promise.all to eliminate sequential network waterfalls
   const [
     demoUsers,
@@ -27,6 +35,7 @@ export default async function DashboardLayout({
     instructorDefensePending,
     deptHeadPending,
     previewGroup,
+    allSubmissions,
   ] = await Promise.all([
     getDemoUsers(),
     getCachedTaskCategories(),
@@ -61,12 +70,44 @@ export default async function DashboardLayout({
       ? prisma.topicDefense.count({
           where: {
             OR: [
-              { expertId: user.id, expertStatus: "PENDING" },
+              {
+                expertId: user.id,
+                expertStatus: "PENDING",
+                status: { notIn: ["PASSED", "CONDITIONAL_PASSED", "IN_PROGRESS"] },
+              },
+              {
+                status: "IN_PROGRESS",
+                OR: [
+                  { group: { advisorId: user.id } },
+                  { expertId: user.id, expertStatus: "ACCEPTED" },
+                ],
+              },
               {
                 status: "CONDITIONAL_PASSED",
                 conditionCleared: false,
-                conditionFile: { not: null },
+                OR: [{ conditionFile: { not: null } }, { conditionLink: { not: null } }],
                 group: { advisorId: user.id },
+                advisorClearedAt: null,
+                AND: [
+                  {
+                    OR: [
+                      { requireAdvisorClearance: true },
+                      {
+                        requireAdvisorClearance: false,
+                        requireExpertClearance: false,
+                        requireInstructorClearance: false,
+                      },
+                    ],
+                  },
+                ],
+              },
+              {
+                status: "CONDITIONAL_PASSED",
+                conditionCleared: false,
+                OR: [{ conditionFile: { not: null } }, { conditionLink: { not: null } }],
+                expertId: user.id,
+                requireExpertClearance: true,
+                expertClearedAt: null,
               },
             ],
           },
@@ -78,7 +119,17 @@ export default async function DashboardLayout({
             group: { track: { instructorId: user.id } },
             OR: [
               { tk1Status: "PENDING_INSTRUCTOR" },
-              { status: { in: ["READY_FOR_SCHEDULE", "INSTRUCTOR_REQUESTED"] } },
+              {
+                tk1Status: "APPROVED",
+                status: { in: ["INSTRUCTOR_REQUESTED", "IN_PROGRESS"] },
+              },
+              {
+                status: "CONDITIONAL_PASSED",
+                conditionCleared: false,
+                OR: [{ conditionFile: { not: null } }, { conditionLink: { not: null } }],
+                requireInstructorClearance: true,
+                instructorClearedAt: null,
+              },
             ],
           },
         })
@@ -94,38 +145,29 @@ export default async function DashboardLayout({
             user.role === "INSTRUCTOR"
               ? { track: { instructorId: user.id } }
               : undefined,
-          include: {
-            advisor: true,
-            members: { include: { user: true } },
-            topicDefense: true,
-            track: { include: { term: true } },
+          select: {
+            id: true,
+            isLocked: true,
+            topicDefense: { select: { status: true, tk1Status: true } },
+            track: { select: { totalWeeks: true } },
           },
         })
       : Promise.resolve(null),
+    studentOrAdvisorGroup
+      ? prisma.submission.findMany({
+          where: { groupId: studentOrAdvisorGroup.id },
+          select: {
+            taskId: true,
+            status: true,
+            groupId: true,
+            weekNumber: true,
+          },
+        })
+      : Promise.resolve([]),
   ]);
 
   // Determine current group for user
-  let activeGroup: any = null;
-  if (user?.role === "STUDENT") {
-    activeGroup = user.groupMemberships[0]?.group || null;
-  } else if (user?.role === "ADVISOR") {
-    activeGroup = user.advisedGroups[0] || null;
-  } else {
-    activeGroup = previewGroup;
-  }
-
-  // Fetch all submissions for active group to evaluate unlocks (lean select)
-  const allSubmissions = activeGroup
-    ? await prisma.submission.findMany({
-        where: { groupId: activeGroup.id },
-        select: {
-          taskId: true,
-          status: true,
-          groupId: true,
-          weekNumber: true,
-        },
-      })
-    : [];
+  const activeGroup: any = studentOrAdvisorGroup ?? previewGroup;
 
   // Pre-calculate status for each task
   const taskStatuses: Record<string, TaskStatusInfo> = {};
@@ -161,6 +203,7 @@ export default async function DashboardLayout({
         deptHeadPending,
       }}
     >
+      <AutoRefreshListener />
       <div className="max-w-6xl mx-auto">{children}</div>
     </DashboardShell>
   );

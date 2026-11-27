@@ -2,6 +2,8 @@
 
 import { useState, useTransition } from "react";
 import { deptHeadReviewTk1Action } from "@/actions/groupAndDefenseActions";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { PdfSignerModal } from "@/components/pdf-signer/PdfSignerModal";
 import { getProgramLevelLabel } from "@/lib/permissions";
 import Link from "next/link";
 import {
@@ -9,6 +11,8 @@ import {
   XCircle,
   Clock,
   FileText,
+  Download,
+  PenTool,
   Users,
   UserCheck,
   AlertTriangle,
@@ -17,11 +21,13 @@ import {
 } from "lucide-react";
 
 interface DeptHeadApprovalsClientProps {
+  signerName: string;
   pendingGroups: any[];
   reviewedGroups: any[];
 }
 
 export function DeptHeadApprovalsClient({
+  signerName,
   pendingGroups,
   reviewedGroups,
 }: DeptHeadApprovalsClientProps) {
@@ -30,9 +36,15 @@ export function DeptHeadApprovalsClient({
   const [isPending, startTransition] = useTransition();
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [signingGroup, setSigningGroup] = useState<any | null>(null);
+  const [confirmState, setConfirmState] = useState<{
+    groupId: string;
+    decision: "APPROVE" | "REQUEST_CHANGES";
+    comment: string;
+  } | null>(null);
 
-  const handleDecision = (groupId: string, decision: "APPROVE" | "REQUEST_CHANGES") => {
-    const comment = (comments[groupId] || "").trim();
+  const handleDecision = (group: any, decision: "APPROVE" | "REQUEST_CHANGES") => {
+    const comment = (comments[group.id] || "").trim();
     if (decision === "REQUEST_CHANGES" && !comment) {
       setErrorMsg("กรุณาระบุเหตุผลหรือสิ่งที่ต้องแก้ไขก่อนส่งกลับ");
       return;
@@ -40,6 +52,20 @@ export function DeptHeadApprovalsClient({
 
     setErrorMsg(null);
     setSuccessMsg(null);
+
+    const pdfUrl = group?.topicDefense?.tk1FileUrl as string | null | undefined;
+    if (decision === "APPROVE" && pdfUrl && pdfUrl.toLowerCase().endsWith(".pdf")) {
+      setSigningGroup(group);
+      return;
+    }
+
+    setConfirmState({ groupId: group.id, decision, comment });
+  };
+
+  const executeDecision = () => {
+    if (!confirmState) return;
+    const { groupId, decision, comment } = confirmState;
+    setConfirmState(null);
 
     const fd = new FormData();
     fd.append("groupId", groupId);
@@ -54,7 +80,7 @@ export function DeptHeadApprovalsClient({
         setSuccessMsg(
           decision === "APPROVE"
             ? "ลงนามอนุมัติหัวข้อ ทค.1 (ระดับหัวหน้าแผนก) เรียบร้อยแล้ว! ระบบปลดล็อกสิทธิ์เข้าสอบหัวข้อให้กลุ่มแล้ว"
-            : "ส่งคำร้อง ทค.1 กลับให้นักศึกษาแก้ไขเรียบร้อยแล้ว"
+            : "ส่งคำร้อง ทค.1 กลับให้นักศึกษาแก้ไขเรียบร้อยแล้ว (เมื่อนักศึกษาส่งใหม่จะส่งตรงกลับมาที่คิวหัวหน้าแผนก)"
         );
       }
     });
@@ -62,6 +88,45 @@ export function DeptHeadApprovalsClient({
 
   return (
     <div className="space-y-6">
+      <ConfirmDialog
+        open={Boolean(confirmState)}
+        title={
+          confirmState?.decision === "APPROVE"
+            ? "ยืนยันอนุมัติ ทค.1 (ระดับหัวหน้าแผนก)"
+            : "ยืนยันส่งกลับแก้ไข ทค.1"
+        }
+        description={
+          confirmState?.decision === "APPROVE"
+            ? "ยืนยันอนุมัติคำร้องแบบ ทค.1 เพื่อปลดล็อกสิทธิ์การสอบเสนอหัวข้อให้กลุ่มนี้ใช่หรือไม่?"
+            : `ต้องการส่งกลับให้นักศึกษาแก้ไขตามความเห็น: "${confirmState?.comment}" ใช่หรือไม่? (เมื่อนักศึกษาแก้ไขแล้วจะส่งตรงกลับมาที่คิวหัวหน้าแผนก)`
+        }
+        confirmLabel={confirmState?.decision === "APPROVE" ? "ยืนยันอนุมัติ" : "ส่งกลับแก้ไข"}
+        variant={confirmState?.decision === "APPROVE" ? "primary" : "danger"}
+        loading={isPending}
+        onConfirm={executeDecision}
+        onCancel={() => setConfirmState(null)}
+      />
+
+      {signingGroup && signingGroup.topicDefense?.tk1FileUrl && (
+        <PdfSignerModal
+          open={Boolean(signingGroup)}
+          onClose={() => setSigningGroup(null)}
+          onSigned={() => {
+            setSigningGroup(null);
+            setSuccessMsg(
+              "ประทับลายเซ็นและอนุมัติแบบ ทค.1 ครบ 3/3 (ระดับหัวหน้าแผนก) เรียบร้อยแล้ว! ระบบปลดล็อกสิทธิ์เข้าสอบหัวข้อให้กลุ่มแล้ว"
+            );
+          }}
+          groupId={signingGroup.id}
+          groupCode={signingGroup.projectCode}
+          projectTitle={signingGroup.titleTh}
+          pdfUrl={signingGroup.topicDefense.tk1FileUrl}
+          stage="DEPT_HEAD_APPROVE"
+          signerName={signerName}
+          defaultComment={comments[signingGroup.id] || ""}
+        />
+      )}
+
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4">
         <div>
           <div className="flex items-center gap-2">
@@ -217,15 +282,24 @@ export function DeptHeadApprovalsClient({
                       </p>
                     </div>
                     {def?.tk1FileUrl ? (
-                      <a
-                        href={def.tk1FileUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-indigo-200 text-indigo-700 font-bold hover:bg-indigo-50 shadow-2xs"
-                      >
-                        <FileText className="w-3.5 h-3.5" />
-                        <span>เปิดดูเอกสาร ทค.1 ({def.tk1FileName || "PDF/DOCX"})</span>
-                      </a>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <a
+                          href={def.tk1FileUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-indigo-200 text-indigo-700 font-bold hover:bg-indigo-50 shadow-2xs"
+                        >
+                          <FileText className="w-3.5 h-3.5" />
+                          <span>{def.tk1FileName || "ทค.1.pdf"}</span>
+                        </a>
+                        <a
+                          href={`${def.tk1FileUrl}?download=1`}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-700 font-bold hover:bg-slate-50 shadow-2xs"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>ดาวน์โหลด</span>
+                        </a>
+                      </div>
                     ) : (
                       <span className="text-[11px] text-slate-400">ไม่ได้แนบไฟล์เพิ่มเติม</span>
                     )}
@@ -252,7 +326,7 @@ export function DeptHeadApprovalsClient({
                       <button
                         type="button"
                         disabled={isPending}
-                        onClick={() => handleDecision(g.id, "REQUEST_CHANGES")}
+                        onClick={() => handleDecision(g, "REQUEST_CHANGES")}
                         className="px-4 py-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs flex items-center gap-1.5 transition"
                       >
                         <XCircle className="w-3.5 h-3.5" />
@@ -262,11 +336,20 @@ export function DeptHeadApprovalsClient({
                       <button
                         type="button"
                         disabled={isPending}
-                        onClick={() => handleDecision(g.id, "APPROVE")}
+                        onClick={() => handleDecision(g, "APPROVE")}
                         className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-xs flex items-center gap-1.5 transition"
                       >
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        <span>{isPending ? "กำลังบันทึก..." : "อนุมัติ ทค.1 (ปลดล็อกสิทธิ์สอบ)"}</span>
+                        {def?.tk1FileUrl?.toLowerCase().endsWith(".pdf") ? (
+                          <>
+                            <PenTool className="w-3.5 h-3.5" />
+                            <span>ลงนามและอนุมัติ ทค.1 (ปลดล็อกสิทธิ์สอบ)</span>
+                          </>
+                        ) : (
+                          <>
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>{isPending ? "กำลังบันทึก..." : "อนุมัติ ทค.1 (ปลดล็อกสิทธิ์สอบ)"}</span>
+                          </>
+                        )}
                       </button>
                     </div>
                   </div>

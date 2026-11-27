@@ -1,4 +1,5 @@
 import { getCurrentUser } from "@/lib/auth";
+import { getCachedTaskCategories } from "@/lib/masterData";
 import { isSuperAdmin, isDepartmentHeadUser } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { notFound, redirect } from "next/navigation";
@@ -18,8 +19,8 @@ export default async function ProjectArchivePage({
 
   const { id } = await params;
 
-  // Parallel fetch: group details and supporting catalog data
-  const [group, chapterTasks, appendixTasks] = await Promise.all([
+  // Parallel fetch: group details (with track weeklySchedules) and cached task categories
+  const [group, taskCategories] = await Promise.all([
     prisma.projectGroup.findUnique({
       where: { id },
       include: {
@@ -30,6 +31,16 @@ export default async function ProjectArchivePage({
           include: {
             term: true,
             instructor: { select: { id: true, name: true } },
+            weeklySchedules: {
+              orderBy: { weekNumber: "asc" },
+              select: {
+                id: true,
+                weekNumber: true,
+                title: true,
+                startDate: true,
+                endDate: true,
+              },
+            },
           },
         },
         members: {
@@ -75,24 +86,16 @@ export default async function ProjectArchivePage({
         },
       },
     }),
-    prisma.deliverableTask.findMany({
-      where: { category: { code: "CHAPTERS" } },
-      orderBy: { sequence: "asc" },
-    }),
-    prisma.deliverableTask.findMany({
-      where: { category: { code: "APPENDIX" } },
-      orderBy: { sequence: "asc" },
-    }),
+    getCachedTaskCategories(),
   ]);
 
   if (!group) {
     notFound();
   }
 
-  const tk2Schedules = await prisma.weeklyTk2Schedule.findMany({
-    where: group.trackId ? { trackId: group.trackId } : undefined,
-    orderBy: { weekNumber: "asc" },
-  });
+  const chapterTasks = taskCategories.find((c) => c.code === "CHAPTERS")?.tasks ?? [];
+  const appendixTasks = taskCategories.find((c) => c.code === "APPENDIX")?.tasks ?? [];
+  const tk2Schedules = group.track?.weeklySchedules ?? [];
 
   // Strict Role-Based Access Control
   if (user.role === "ADVISOR" && group.advisorId !== user.id) {

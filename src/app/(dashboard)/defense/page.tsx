@@ -8,115 +8,235 @@ export default async function DefensePage() {
   const user = await getCurrentUser();
   if (!user) return null;
 
-  // Active group for Student or Advisor
-  let activeGroup: any = null;
-  if (user.role === "STUDENT") {
-    const studentMembership = user.groupMemberships[0];
-    if (studentMembership?.groupId) {
-      activeGroup = await prisma.projectGroup.findUnique({
-        where: { id: studentMembership.groupId },
-        include: {
-          advisor: true,
-          track: { include: { term: true, instructor: { select: { id: true, name: true, isDepartmentHead: true } } } },
-          members: { include: { user: true } },
-          topicDefense: {
-            include: { expert: true },
-          },
-        },
-      });
-    }
-  } else if (user.role === "ADVISOR") {
-    const advisedGroup = user.advisedGroups[0];
-    if (advisedGroup?.id) {
-      activeGroup = await prisma.projectGroup.findUnique({
-        where: { id: advisedGroup.id },
-        include: {
-          advisor: true,
-          track: { include: { term: true, instructor: { select: { id: true, name: true, isDepartmentHead: true } } } },
-          members: { include: { user: true } },
-          topicDefense: {
-            include: { expert: true },
-          },
-        },
-      });
-    }
-  }
+  const studentGroupId =
+    user.role === "STUDENT" ? user.groupMemberships[0]?.groupId || null : null;
 
-  // Scope eligible groups for non-admin Instructors to their own CourseTracks
+  // Scope eligible groups strictly by role:
+  // - INSTRUCTOR (non-admin): groups in their own CourseTracks
+  // - ADVISOR (non-admin): groups where they are Advisor OR invited/accepted Expert
+  // - ADMIN: all locked groups
   const groupWhere: any = {
     advisorId: { not: null },
     isLocked: true,
   };
   if (user.role === "INSTRUCTOR" && !isSuperAdmin(user)) {
     groupWhere.track = { instructorId: user.id };
+  } else if (user.role === "ADVISOR" && !isSuperAdmin(user)) {
+    groupWhere.OR = [
+      { advisorId: user.id },
+      { topicDefense: { expertId: user.id } },
+    ];
   }
 
-  // Fetch eligible groups, eligible experts, expert invitations, and advisor conditional checks in parallel
-  const [eligibleGroups, teachers, expertInvitations, advisorConditionalGroups] = await Promise.all([
-    prisma.projectGroup.findMany({
-      where: groupWhere,
-      include: {
-        advisor: { select: { id: true, name: true, email: true } },
-        track: {
-          select: {
-            id: true,
-            code: true,
-            level: true,
-            majorName: true,
-            totalWeeks: true,
-            defenseSchedulingMode: true,
-            instructorId: true,
-            instructor: { select: { id: true, name: true, isDepartmentHead: true } },
-          },
-        },
-        members: {
-          select: {
-            roleInGroup: true,
-            user: { select: { id: true, name: true, studentCode: true, programLevel: true, majorCode: true } },
-          },
-        },
-        topicDefense: {
-          include: {
-            expert: { select: { id: true, name: true, email: true } },
-          },
-        },
-      },
-      orderBy: [{ projectCode: "asc" }, { createdAt: "desc" }],
-    }),
-    // Only non-instructor advisors can be invited as Defense Expert
-    getEligibleAdvisorsAndExperts(),
-    ["ADVISOR", "INSTRUCTOR", "ADMIN"].includes(user.role)
-      ? prisma.topicDefense.findMany({
-          where: {
-            expertId: user.id,
-          },
-          include: {
-            group: {
-              include: {
-                advisor: true,
-                track: { select: { level: true, majorName: true } },
-                members: { include: { user: true } },
+  const [activeGroup, eligibleGroups, teachers, managedTracks, activeQueueDefenses] =
+    await Promise.all([
+      studentGroupId
+        ? prisma.projectGroup.findUnique({
+            where: { id: studentGroupId },
+            include: {
+              advisor: {
+                select: {
+                  id: true,
+                  name: true,
+                  email: true,
+                  department: true,
+                  expertise: true,
+                },
+              },
+              track: {
+                include: {
+                  term: true,
+                  instructor: { select: { id: true, name: true, isDepartmentHead: true } },
+                },
+              },
+              members: {
+                include: {
+                  user: {
+                    select: {
+                      id: true,
+                      name: true,
+                      studentCode: true,
+                      programLevel: true,
+                      majorCode: true,
+                      email: true,
+                    },
+                  },
+                },
+              },
+              topicDefense: {
+                include: {
+                  expert: {
+                    select: {
+                      id: true,
+                      name: true,
+                      email: true,
+                      department: true,
+                      expertise: true,
+                    },
+                  },
+                  reviews: {
+                    select: {
+                      id: true,
+                      role: true,
+                      comment: true,
+                      hasCondition: true,
+                      conditionDetail: true,
+                      clearedAt: true,
+                      reviewer: { select: { id: true, name: true } },
+                    },
+                  },
+                },
               },
             },
+          })
+        : Promise.resolve(null),
+      user.role === "STUDENT"
+        ? Promise.resolve([])
+        : prisma.projectGroup.findMany({
+            where: groupWhere,
+            include: {
+              advisor: { select: { id: true, name: true, email: true } },
+              track: {
+                select: {
+                  id: true,
+                  code: true,
+                  level: true,
+                  majorName: true,
+                  totalWeeks: true,
+                  isTopicDefenseOpen: true,
+                  isFinalDefenseOpen: true,
+                  instructorId: true,
+                  instructor: { select: { id: true, name: true, isDepartmentHead: true } },
+                },
+              },
+              members: {
+                where: { status: "ACCEPTED" },
+                select: {
+                  roleInGroup: true,
+                  user: {
+                    select: {
+                      id: true,
+                      name: true,
+                      studentCode: true,
+                      programLevel: true,
+                      majorCode: true,
+                    },
+                  },
+                },
+              },
+              topicDefense: {
+                include: {
+                  expert: { select: { id: true, name: true, email: true } },
+                  reviews: {
+                    select: {
+                      id: true,
+                      role: true,
+                      comment: true,
+                      hasCondition: true,
+                      conditionDetail: true,
+                      clearedAt: true,
+                      reviewer: { select: { id: true, name: true } },
+                    },
+                  },
+                },
+              },
+            },
+            orderBy: [{ projectCode: "asc" }, { createdAt: "desc" }],
+          }),
+      getEligibleAdvisorsAndExperts(),
+      user.role === "INSTRUCTOR" || isSuperAdmin(user)
+        ? prisma.courseTrack.findMany({
+            where: isSuperAdmin(user)
+              ? { term: { isActive: true } }
+              : { term: { isActive: true }, instructorId: user.id },
+            select: {
+              id: true,
+              code: true,
+              level: true,
+              majorName: true,
+              totalWeeks: true,
+              isTopicDefenseOpen: true,
+              isFinalDefenseOpen: true,
+              instructorId: true,
+            },
+            orderBy: { code: "asc" },
+          })
+        : Promise.resolve([]),
+      prisma.topicDefense.findMany({
+        where: {
+          status: { in: ["SCHEDULED", "IN_PROGRESS", "INSTRUCTOR_REQUESTED"] },
+        },
+        select: {
+          groupId: true,
+          status: true,
+          scheduledDate: true,
+          expertId: true,
+          expertStatus: true,
+          group: {
+            select: {
+              advisorId: true,
+              track: { select: { instructorId: true } },
+            },
           },
-          orderBy: { updatedAt: "desc" },
-        })
-      : Promise.resolve([]),
-    user.role === "ADVISOR"
-      ? prisma.projectGroup.findMany({
-          where: {
-            advisorId: user.id,
-            topicDefense: { status: "CONDITIONAL_PASSED" },
-          },
-          include: {
-            track: { select: { level: true, majorName: true } },
-            members: { include: { user: { select: { name: true, studentCode: true } } } },
-            topicDefense: true,
-          },
-          orderBy: { updatedAt: "desc" },
-        })
-      : Promise.resolve([]),
-  ]);
+        },
+      }),
+    ]);
+
+  // 1. Active defense appointment counts per teacher (shown ONLY in Expert Directory modal)
+  const expertActiveQueueCounts: Record<string, number> = {};
+  for (const d of activeQueueDefenses) {
+    if (d.group.advisorId) {
+      expertActiveQueueCounts[d.group.advisorId] =
+        (expertActiveQueueCounts[d.group.advisorId] || 0) + 1;
+    }
+    if (d.expertStatus === "ACCEPTED" && d.expertId) {
+      expertActiveQueueCounts[d.expertId] =
+        (expertActiveQueueCounts[d.expertId] || 0) + 1;
+    }
+  }
+
+  // 2. Privacy-safe busy SCHEDULED slots for Student's 3 committee members (excludes other groups' names/codes)
+  const committeeBusySlots: Array<{ scheduledDate: string; roleLabels: string[] }> = [];
+  if (user.role === "STUDENT" && activeGroup) {
+    const myAdvisorId = activeGroup.advisorId;
+    const myExpertId = activeGroup.topicDefense?.expertId;
+    const myInstructorId = activeGroup.track?.instructorId;
+    const cutoffMs = Date.now() - 60 * 60 * 1000;
+
+    for (const d of activeQueueDefenses) {
+      if (
+        (d.status !== "SCHEDULED" && d.status !== "IN_PROGRESS") ||
+        !d.scheduledDate ||
+        d.groupId === activeGroup.id
+      ) {
+        continue;
+      }
+      if (d.scheduledDate.getTime() < cutoffMs) continue;
+
+      const slotTeacherIds = new Set<string>();
+      if (d.group.advisorId) slotTeacherIds.add(d.group.advisorId);
+      if (d.expertStatus === "ACCEPTED" && d.expertId) slotTeacherIds.add(d.expertId);
+      if (d.group.track?.instructorId) slotTeacherIds.add(d.group.track.instructorId);
+
+      const roleLabels: string[] = [];
+      if (myAdvisorId && slotTeacherIds.has(myAdvisorId)) roleLabels.push("อาจารย์ที่ปรึกษา");
+      if (myExpertId && slotTeacherIds.has(myExpertId)) roleLabels.push("อาจารย์ผู้เชี่ยวชาญ");
+      if (myInstructorId && slotTeacherIds.has(myInstructorId)) {
+        roleLabels.push("อาจารย์ประจำวิชา");
+      }
+
+      if (roleLabels.length > 0) {
+        committeeBusySlots.push({
+          scheduledDate: d.scheduledDate.toISOString(),
+          roleLabels,
+        });
+      }
+    }
+
+    committeeBusySlots.sort(
+      (a, b) => new Date(a.scheduledDate).getTime() - new Date(b.scheduledDate).getTime()
+    );
+  }
 
   return (
     <DefenseClientView
@@ -124,10 +244,11 @@ export default async function DefensePage() {
       group={activeGroup}
       eligibleGroups={eligibleGroups}
       teachers={teachers}
-      expertInvitations={expertInvitations}
-      advisorConditionalGroups={advisorConditionalGroups}
+      managedTracks={managedTracks}
       isDeptHead={isDepartmentHeadUser(user)}
       isAdmin={isSuperAdmin(user)}
+      expertActiveQueueCounts={expertActiveQueueCounts}
+      committeeBusySlots={committeeBusySlots}
     />
   );
 }

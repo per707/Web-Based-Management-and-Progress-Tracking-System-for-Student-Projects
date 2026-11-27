@@ -1,27 +1,51 @@
+import Link from "next/link";
 import { getCurrentUser } from "@/lib/auth";
 import { getProgramLevelLabel, getMajorLabel, isSuperAdmin } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { createStudentAction, deleteUserAction } from "@/actions/adminUserActions";
 import { ServerActionForm } from "@/components/ServerActionForm";
-import { Users, UserPlus, Trash2 } from "lucide-react";
+import { Users, UserPlus, Trash2, ChevronLeft, ChevronRight } from "lucide-react";
 
-export default async function AdminStudentsPage() {
+const PAGE_SIZE = 50;
+
+export default async function AdminStudentsPage({
+  searchParams,
+}: {
+  searchParams?: Promise<{ page?: string }>;
+}) {
   const user = await getCurrentUser();
   if (!user || !isSuperAdmin(user)) {
     return <div className="p-8 text-center text-slate-500">เฉพาะผู้ดูแลระบบ (Admin) เท่านั้น</div>;
   }
 
+  const sp = (await searchParams) || {};
+  const requestedPage = Math.max(1, parseInt(sp.page || "1", 10) || 1);
+
+  const totalStudents = await prisma.user.count({ where: { role: "STUDENT" } });
+  const totalPages = Math.max(1, Math.ceil(totalStudents / PAGE_SIZE));
+  const currentPage = Math.min(requestedPage, totalPages);
+
   const students = await prisma.user.findMany({
     where: { role: "STUDENT" },
-    include: {
+    select: {
+      id: true,
+      username: true,
+      name: true,
+      studentCode: true,
+      programLevel: true,
+      majorCode: true,
       groupMemberships: {
         where: { status: "ACCEPTED" },
-        include: {
-          group: true,
+        select: {
+          group: {
+            select: { projectCode: true },
+          },
         },
       },
     },
     orderBy: [{ programLevel: "asc" }, { majorCode: "asc" }, { studentCode: "asc" }],
+    skip: (currentPage - 1) * PAGE_SIZE,
+    take: PAGE_SIZE,
   });
 
   return (
@@ -148,8 +172,13 @@ export default async function AdminStudentsPage() {
           <h3 className="text-sm font-bold text-slate-800 mb-4 flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Users className="w-4 h-4 text-indigo-600" />
-              <span>รายชื่อนักศึกษาในระบบ ({students.length} คน)</span>
+              <span>รายชื่อนักศึกษาในระบบ ({totalStudents} คน)</span>
             </div>
+            {totalPages > 1 && (
+              <span className="text-xs font-medium text-slate-500">
+                หน้า {currentPage} / {totalPages}
+              </span>
+            )}
           </h3>
 
           <div className="overflow-x-auto">
@@ -216,6 +245,45 @@ export default async function AdminStudentsPage() {
               </tbody>
             </table>
           </div>
+
+          {totalPages > 1 && (
+            <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600">
+              <span>
+                แสดง {(currentPage - 1) * PAGE_SIZE + 1}–
+                {Math.min(currentPage * PAGE_SIZE, totalStudents)} จาก {totalStudents} คน
+              </span>
+              <div className="flex items-center gap-2">
+                {currentPage > 1 ? (
+                  <Link
+                    href={`/admin/students?page=${currentPage - 1}`}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 font-semibold"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                    <span>ก่อนหน้า</span>
+                  </Link>
+                ) : (
+                  <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-100 text-slate-300 font-semibold">
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                    <span>ก่อนหน้า</span>
+                  </span>
+                )}
+                {currentPage < totalPages ? (
+                  <Link
+                    href={`/admin/students?page=${currentPage + 1}`}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 font-semibold"
+                  >
+                    <span>ถัดไป</span>
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </Link>
+                ) : (
+                  <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-100 text-slate-300 font-semibold">
+                    <span>ถัดไป</span>
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

@@ -21,12 +21,27 @@ export default async function AdminTeachersPage() {
       where: {
         role: { in: ["ADVISOR", "INSTRUCTOR"] },
       },
-      include: {
+      select: {
+        id: true,
+        username: true,
+        name: true,
+        role: true,
+        email: true,
+        expertise: true,
+        isDepartmentHead: true,
         advisedGroups: {
           where: { isLocked: true },
+          select: { id: true },
         },
         instructedTracks: {
           where: { term: { isActive: true } },
+          select: {
+            id: true,
+            code: true,
+            level: true,
+            majorName: true,
+            totalWeeks: true,
+          },
         },
       },
       orderBy: [{ isDepartmentHead: "desc" }, { role: "asc" }, { name: "asc" }],
@@ -40,6 +55,8 @@ export default async function AdminTeachersPage() {
       orderBy: [{ level: "asc" }, { code: "asc" }],
     }),
   ]);
+
+  const currentDeptHead = teachers.find((t) => t.isDepartmentHead) || null;
 
   return (
     <div className="space-y-6">
@@ -113,29 +130,6 @@ export default async function AdminTeachersPage() {
                       {t.advisedGroups.length > 0 ? ` [เป็นที่ปรึกษา ${t.advisedGroups.length} กลุ่ม]` : ""}
                     </option>
                   ))}
-                </select>
-              </div>
-
-              <div>
-                <label
-                  htmlFor={`track-mode-${tr.id}`}
-                  className="block font-bold text-slate-700 mb-1"
-                >
-                  โหมดการนัดสอบนำเสนอหัวข้อ (ทค.1):
-                </label>
-                <select
-                  id={`track-mode-${tr.id}`}
-                  name="defenseSchedulingMode"
-                  defaultValue={tr.defenseSchedulingMode}
-                  aria-label={`โหมดการนัดสอบของสาขา ${tr.majorName}`}
-                  className="w-full p-2 rounded-xl border border-slate-200 bg-white"
-                >
-                  <option value="INSTRUCTOR_FIRST">
-                    อาจารย์ประจำวิชานัดหมายตารางสอบรอบแรกให้
-                  </option>
-                  <option value="STUDENT_BOOKING">
-                    นักศึกษาเชิญผู้เชี่ยวชาญและเสนอวันสอบเอง
-                  </option>
                 </select>
               </div>
 
@@ -222,15 +216,32 @@ export default async function AdminTeachersPage() {
               />
             </div>
 
-            <div className="p-3 rounded-xl bg-violet-50 border border-violet-200 flex items-center gap-2">
+            <div
+              className={`p-3 rounded-xl border flex items-start gap-2 ${
+                currentDeptHead
+                  ? "bg-slate-50 border-slate-200 opacity-75"
+                  : "bg-violet-50 border-violet-200"
+              }`}
+            >
               <input
                 type="checkbox"
                 name="isDepartmentHead"
                 id="isDepartmentHead"
-                className="rounded"
+                disabled={Boolean(currentDeptHead)}
+                className="rounded mt-0.5"
               />
-              <label htmlFor="isDepartmentHead" className="font-bold text-violet-900 cursor-pointer">
+              <label
+                htmlFor="isDepartmentHead"
+                className={`font-bold ${
+                  currentDeptHead ? "text-slate-500 cursor-not-allowed" : "text-violet-900 cursor-pointer"
+                }`}
+              >
                 ดำรงตำแหน่งหัวหน้าแผนกวิชาด้วย (ลงนาม ทค.1 ด่าน 3/3)
+                {currentDeptHead && (
+                  <span className="block text-[10px] font-normal text-slate-500 mt-0.5">
+                    ขณะนี้ {currentDeptHead.name} เป็นหัวหน้าแผนกอยู่ — ต้องกดถอนตำแหน่งเดิมก่อน
+                  </span>
+                )}
               </label>
             </div>
 
@@ -257,13 +268,41 @@ export default async function AdminTeachersPage() {
         </div>
 
         {/* Right: Teachers Table (8 cols) */}
-        <div className="lg:col-span-8 bg-white border border-slate-200 rounded-2xl p-6 shadow-sm">
-          <h3 className="text-sm font-bold text-slate-800 mb-4 flex items-center justify-between">
-            <div className="flex items-center gap-2">
+        <div className="lg:col-span-8 bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
               <GraduationCap className="w-4 h-4 text-purple-600" />
               <span>รายชื่อคณาจารย์ในระบบ ({teachers.length} ท่าน)</span>
+            </h3>
+          </div>
+
+          {/* Single Department Head Status Banner */}
+          <div
+            className={`p-3.5 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2 ${
+              currentDeptHead
+                ? "bg-violet-50/80 border-violet-200 text-violet-950"
+                : "bg-amber-50 border-amber-200 text-amber-950"
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              <ShieldCheck
+                className={`w-4 h-4 shrink-0 ${
+                  currentDeptHead ? "text-violet-700" : "text-amber-600"
+                }`}
+              />
+              <div>
+                <span className="font-black">
+                  หัวหน้าแผนกวิชาคนปัจจุบัน:{" "}
+                  {currentDeptHead ? currentDeptHead.name : "ยังไม่ได้กำหนด"}
+                </span>
+                <p className="text-[11px] opacity-80">
+                  {currentDeptHead
+                    ? "กำหนดได้ทีละ 1 ท่านเท่านั้น — หากต้องการเปลี่ยนหัวหน้าแผนก กรุณากด 'ถอนหัวหน้าแผนก' จากท่านเดิมก่อน"
+                    : "เลือกกดปุ่ม 'ตั้งเป็นหัวหน้าแผนก' จากรายชื่อด้านล่าง (ได้ 1 ท่าน • เมนูหัวหน้าแผนกจะปรากฏเฉพาะท่านที่ได้รับสิทธิ์)"}
+                </p>
+              </div>
             </div>
-          </h3>
+          </div>
 
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
@@ -336,24 +375,46 @@ export default async function AdminTeachersPage() {
                     </td>
                     <td className="p-3 text-right">
                       <div className="inline-flex items-center gap-1.5">
-                        <form
-                          action={async () => {
-                            "use server";
-                            await toggleDepartmentHeadAction(t.id);
-                          }}
-                          className="inline"
-                        >
-                          <button
-                            type="submit"
-                            className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border transition ${
-                              t.isDepartmentHead
-                                ? "bg-violet-50 text-violet-700 border-violet-200 hover:bg-violet-100"
-                                : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
-                            }`}
+                        {t.isDepartmentHead ? (
+                          <ServerActionForm
+                            action={toggleDepartmentHeadAction}
+                            confirmMessage={`ต้องการถอนตำแหน่งหัวหน้าแผนกวิชาออกจาก "${t.name}" ใช่หรือไม่? (เมนูหัวหน้าแผนกของท่านนี้จะหายไปทันที)`}
+                            successMessage={`ถอนตำแหน่งหัวหน้าแผนกวิชาจาก ${t.name} เรียบร้อยแล้ว`}
+                            className="inline"
                           >
-                            {t.isDepartmentHead ? "ถอนหัวหน้าแผนก" : "ตั้งเป็นหัวหน้าแผนก"}
+                            <input type="hidden" name="targetUserId" value={t.id} />
+                            <button
+                              type="submit"
+                              className="px-2.5 py-1 rounded-lg text-[10px] font-bold border transition bg-violet-50 text-violet-700 border-violet-200 hover:bg-violet-100"
+                            >
+                              ถอนหัวหน้าแผนก
+                            </button>
+                          </ServerActionForm>
+                        ) : currentDeptHead ? (
+                          <button
+                            type="button"
+                            disabled
+                            title={`ขณะนี้ ${currentDeptHead.name} เป็นหัวหน้าแผนกอยู่ กรุณาถอนตำแหน่งเดิมก่อน`}
+                            className="px-2.5 py-1 rounded-lg text-[10px] font-bold border bg-slate-50 text-slate-400 border-slate-200 cursor-not-allowed"
+                          >
+                            มีหัวหน้าแผนกแล้ว
                           </button>
-                        </form>
+                        ) : (
+                          <ServerActionForm
+                            action={toggleDepartmentHeadAction}
+                            confirmMessage={`ต้องการแต่งตั้ง "${t.name}" เป็นหัวหน้าแผนกวิชา (ลงนาม ทค.1 ด่าน 3/3) ใช่หรือไม่?`}
+                            successMessage={`แต่งตั้ง ${t.name} เป็นหัวหน้าแผนกวิชาเรียบร้อยแล้ว`}
+                            className="inline"
+                          >
+                            <input type="hidden" name="targetUserId" value={t.id} />
+                            <button
+                              type="submit"
+                              className="px-2.5 py-1 rounded-lg text-[10px] font-bold border transition bg-white text-slate-700 border-slate-200 hover:bg-violet-50 hover:text-violet-700 hover:border-violet-200"
+                            >
+                              ตั้งเป็นหัวหน้าแผนก
+                            </button>
+                          </ServerActionForm>
+                        )}
 
                         <form
                           action={async () => {

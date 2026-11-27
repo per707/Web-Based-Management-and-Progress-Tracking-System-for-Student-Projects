@@ -28,10 +28,17 @@ export default async function Tier1ReviewPage() {
           advisor: { select: { name: true } },
         },
       },
-      task: { select: { title: true } },
+      task: {
+        select: {
+          code: true,
+          title: true,
+          category: { select: { code: true } },
+        },
+      },
       submittedBy: { select: { name: true } },
     },
     orderBy: { submittedAt: "asc" },
+    take: 100,
   });
 
   return (

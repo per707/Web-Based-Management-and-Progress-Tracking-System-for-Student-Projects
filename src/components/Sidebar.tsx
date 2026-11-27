@@ -21,17 +21,18 @@ import {
   AlertCircle,
   FileText,
   Megaphone,
-  Sparkles,
   ShieldCheck,
   GraduationCap,
   PanelLeftClose,
   PanelLeftOpen,
   LogOut,
   FolderOpen,
-  Calendar,
+  Settings,
   X,
 } from "lucide-react";
 import { TaskStatusInfo } from "@/lib/workflow";
+
+const LINK_PREFETCH = process.env.NODE_ENV === "production" ? undefined : false;
 
 interface SidebarProps {
   currentUser?: any;
@@ -55,7 +56,7 @@ interface SidebarProps {
   mobileDrawerVisible?: boolean;
   isDraggingMobile?: boolean;
   onCloseMobile?: () => void;
-  onNavigateMobile?: () => void;
+  onNavigateMobile?: (href?: string) => void;
 }
 
 export function Sidebar({
@@ -132,8 +133,8 @@ export function Sidebar({
       }
       : {};
 
-  const handleMobileNavigate = () => {
-    if (onNavigateMobile) onNavigateMobile();
+  const handleMobileNavigate = (href?: string) => {
+    if (onNavigateMobile) onNavigateMobile(href);
     else onCloseMobile?.();
   };
 
@@ -152,7 +153,7 @@ export function Sidebar({
       case "STUDENT":
         return "นักศึกษา";
       case "ADVISOR":
-        return "อาจารย์ที่ปรึกษา";
+        return "อาจารย์";
       case "INSTRUCTOR":
         return "อาจารย์ประจำวิชา";
       case "ADMIN":
@@ -246,11 +247,12 @@ export function Sidebar({
     return (
       <Link
         href={href}
+        prefetch={LINK_PREFETCH}
         aria-label={label}
         {...getTooltipHandlers(label, compactRail)}
         onClick={() => {
           hideRailTooltip();
-          if (isMobile) handleMobileNavigate();
+          if (isMobile) handleMobileNavigate(href);
         }}
         className={`group flex items-center transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${compactRail
           ? "relative justify-center w-11 h-11 mx-auto rounded-full"
@@ -300,10 +302,14 @@ export function Sidebar({
     ) {
       return renderStatusDot("bg-rose-500", "ต้องแก้ไขหรือนัดสอบใหม่");
     }
+    if (def?.status === "IN_PROGRESS") {
+      return renderStatusDot("bg-emerald-500", "กำลังดำเนินการสอบหัวข้อ");
+    }
     if (
       def?.status === "CONDITIONAL_PASSED" ||
       def?.status === "INSTRUCTOR_REQUESTED" ||
       def?.tk1Status === "PENDING_INSTRUCTOR" ||
+      def?.tk1Status === "INSTRUCTOR_APPROVED" ||
       def?.tk1Status === "PENDING_DEPT_HEAD"
     ) {
       return renderStatusDot("bg-amber-500", "อยู่ระหว่างดำเนินการ");
@@ -352,7 +358,8 @@ export function Sidebar({
             <>
               <Link
                 href="/dashboard"
-                onClick={() => isMobile && handleMobileNavigate()}
+                prefetch={LINK_PREFETCH}
+                onClick={() => isMobile && handleMobileNavigate("/dashboard")}
                 className="flex items-center gap-2.5 min-w-0 rounded-full px-1 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                 title="ระบบบริหารจัดการวิชาโครงการ"
               >
@@ -470,7 +477,10 @@ export function Sidebar({
                                 <Link
                                   key={task.id}
                                   href={`/chapters/${task.code}`}
-                                  onClick={() => isMobile && handleMobileNavigate()}
+                                  prefetch={LINK_PREFETCH}
+                                  onClick={() =>
+                                    isMobile && handleMobileNavigate(`/chapters/${task.code}`)
+                                  }
                                   className={`flex items-center justify-between px-3 ${isMobile ? "min-h-[40px]" : "min-h-[34px]"
                                     } rounded-full text-xs transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${isActive
                                       ? "bg-surface text-primary font-semibold shadow-sm ring-1 ring-hairline"
@@ -490,6 +500,7 @@ export function Sidebar({
                     ) : (
                       <Link
                         href="/chapters/CH1"
+                        prefetch={LINK_PREFETCH}
                         aria-label="เล่มรายงาน (บทที่ 1–5)"
                         {...getTooltipHandlers("เล่มรายงาน (บทที่ 1–5)", true)}
                         className={`w-11 h-11 mx-auto flex items-center justify-center rounded-full transition-all ${pathname.startsWith("/chapters")
@@ -547,7 +558,10 @@ export function Sidebar({
                                 <Link
                                   key={task.id}
                                   href={`/appendix/${task.code}`}
-                                  onClick={() => isMobile && handleMobileNavigate()}
+                                  prefetch={LINK_PREFETCH}
+                                  onClick={() =>
+                                    isMobile && handleMobileNavigate(`/appendix/${task.code}`)
+                                  }
                                   className={`flex items-center justify-between px-3 ${isMobile ? "min-h-[40px]" : "min-h-[34px]"
                                     } rounded-full text-xs transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${isActive
                                       ? "bg-surface text-primary font-semibold shadow-sm ring-1 ring-hairline"
@@ -567,6 +581,7 @@ export function Sidebar({
                     ) : (
                       <Link
                         href={`/appendix/${appendixCategory?.tasks?.[0]?.code || "APP_ABSTRACT_TH"}`}
+                        prefetch={LINK_PREFETCH}
                         aria-label="ส่วนประกอบเล่ม"
                         {...getTooltipHandlers("ส่วนประกอบเล่ม", true)}
                         className={`w-11 h-11 mx-auto flex items-center justify-center rounded-full transition-all ${pathname.startsWith("/appendix")
@@ -608,7 +623,8 @@ export function Sidebar({
                           <div className="mt-1 ml-4 pl-2.5 border-l border-hairline space-y-0.5 opacity-75">
                             <Link
                               href="/chapters/CH1"
-                              onClick={() => isMobile && handleMobileNavigate()}
+                              prefetch={LINK_PREFETCH}
+                              onClick={() => isMobile && handleMobileNavigate("/chapters/CH1")}
                               className="flex items-center justify-between px-3 min-h-[34px] rounded-full text-xs text-ink-muted hover:text-ink hover:bg-surface-tonal transition"
                             >
                               <span>เล่มรายงาน บทที่ 1–5</span>
@@ -616,7 +632,8 @@ export function Sidebar({
                             </Link>
                             <Link
                               href="/tk2"
-                              onClick={() => isMobile && handleMobileNavigate()}
+                              prefetch={LINK_PREFETCH}
+                              onClick={() => isMobile && handleMobileNavigate("/tk2")}
                               className="flex items-center justify-between px-3 min-h-[34px] rounded-full text-xs text-ink-muted hover:text-ink hover:bg-surface-tonal transition"
                             >
                               <span>บันทึก ทค.2 ({totalWeeks} สัปดาห์)</span>
@@ -624,7 +641,13 @@ export function Sidebar({
                             </Link>
                             <Link
                               href={`/appendix/${appendixCategory?.tasks?.[0]?.code || "APP_ABSTRACT_TH"}`}
-                              onClick={() => isMobile && handleMobileNavigate()}
+                              prefetch={LINK_PREFETCH}
+                              onClick={() =>
+                                isMobile &&
+                                handleMobileNavigate(
+                                  `/appendix/${appendixCategory?.tasks?.[0]?.code || "APP_ABSTRACT_TH"}`
+                                )
+                              }
                               className="flex items-center justify-between px-3 min-h-[34px] rounded-full text-xs text-ink-muted hover:text-ink hover:bg-surface-tonal transition"
                             >
                               <span>ส่วนประกอบเล่ม</span>
@@ -639,9 +662,22 @@ export function Sidebar({
               </>
             )}
 
-            {/* ROLE: ADVISOR */}
+            {/* ROLE: ADVISOR (อาจารย์ — แยกหมวดที่ปรึกษา vs ผู้เชี่ยวชาญ) */}
             {userRole === "ADVISOR" && (
               <>
+                {!compactRail && (
+                  <div className="px-3.5 pt-2 pb-1 text-[11px] font-semibold text-ink-muted">
+                    งานอาจารย์ที่ปรึกษา
+                  </div>
+                )}
+                {renderNavLink(
+                  "/advisor/requests",
+                  "คำขอเป็นที่ปรึกษา",
+                  Users,
+                  renderNumericBadge(badgeCounts?.advisorRequestsPending ?? 0, "bg-rose-500"),
+                  false,
+                  isMobile
+                )}
                 {renderNavLink(
                   "/review/tier1",
                   "คิวตรวจเอกสาร",
@@ -653,33 +689,35 @@ export function Sidebar({
                   false,
                   isMobile
                 )}
-                {renderNavLink(
-                  "/advisor/requests",
-                  "คำขอเป็นที่ปรึกษา",
-                  Users,
-                  renderNumericBadge(badgeCounts?.advisorRequestsPending ?? 0, "bg-rose-500"),
-                  false,
-                  isMobile
+                {renderNavLink("/projects", "โครงงานในความดูแล", FolderOpen, null, false, isMobile)}
+
+                {!compactRail && (
+                  <div className="px-3.5 pt-3 pb-1 text-[11px] font-semibold text-ink-muted">
+                    งานกรรมการสอบ / ผู้เชี่ยวชาญ
+                  </div>
                 )}
                 {renderNavLink(
                   "/defense",
-                  "สอบหัวข้อ & ผู้เชี่ยวชาญ",
+                  "คำเชิญ & การสอบ",
                   CalendarCheck,
                   renderNumericBadge(badgeCounts?.expertInvitesPending ?? 0, "bg-violet-600"),
                   false,
                   isMobile
                 )}
-                {renderNavLink("/projects", "โครงงานในความดูแล", FolderOpen, null, false, isMobile)}
-                {renderNavLink("/advisor/profile", "ความเชี่ยวชาญของฉัน", Sparkles, null, false, isMobile)}
               </>
             )}
 
             {/* ROLE: INSTRUCTOR */}
             {userRole === "INSTRUCTOR" && (
               <>
+                {!compactRail && (
+                  <div className="px-3.5 pt-2 pb-1 text-[11px] font-semibold text-ink-muted">
+                    งานอาจารย์ประจำวิชา
+                  </div>
+                )}
                 {renderNavLink(
                   "/defense",
-                  "ทค.1 & สอบหัวข้อ",
+                  "การสอบ (ทค.1 / ทค.3)",
                   CalendarCheck,
                   renderNumericBadge(badgeCounts?.instructorDefensePending ?? 0, "bg-amber-500"),
                   false,
@@ -696,7 +734,7 @@ export function Sidebar({
                   false,
                   isMobile
                 )}
-                {renderNavLink("/projects", "คลังโครงงาน", FolderOpen, null, false, isMobile)}
+                {renderNavLink("/projects", "คลังโครงงานในสาขา", FolderOpen, null, false, isMobile)}
                 {renderNavLink("/instructor/schedule", "ตั้งค่ารอบ ทค.2", SlidersHorizontal, null, false, isMobile)}
               </>
             )}
@@ -722,6 +760,14 @@ export function Sidebar({
                 </div>
               )}
               {renderNavLink(
+                "/dept-head/dashboard",
+                "แดชบอร์ดแผนกวิชา",
+                Home,
+                null,
+                true,
+                isMobile
+              )}
+              {renderNavLink(
                 "/dept-head/approvals",
                 "อนุมัติ ทค.1 (แผนก)",
                 ShieldCheck,
@@ -729,18 +775,34 @@ export function Sidebar({
                 false,
                 isMobile
               )}
+              {renderNavLink(
+                "/dept-head/projects",
+                "คลังโครงงานทั้งแผนก",
+                FolderOpen,
+                null,
+                false,
+                isMobile
+              )}
             </div>
           )}
 
-          {/* SECONDARY: COURSE NEWS & EXAM SCHEDULE */}
+          {/* SECONDARY: ANNOUNCEMENTS & PERSONAL SETTINGS */}
           <div className="space-y-1">
             {!compactRail && (
               <div className="px-3.5 py-1 text-[11px] font-semibold text-ink-muted">
-                ข่าวสารและตารางสอบ
+                ข่าวสารและการตั้งค่า
               </div>
             )}
             {renderNavLink("/announcements", "ประกาศรายวิชา", Megaphone, null, false, isMobile)}
-            {renderNavLink("/exam-schedule", "ตารางสอบ", Calendar, null, false, isMobile)}
+            {userRole !== "STUDENT" &&
+              renderNavLink(
+                "/settings",
+                "โปรไฟล์และลายเซ็น",
+                Settings,
+                null,
+                false,
+                isMobile
+              )}
           </div>
         </div>
 
@@ -845,7 +907,7 @@ export function Sidebar({
             : "transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
           }`}
       >
-        {renderSidebarInner(true)}
+        {mobileDrawerVisible ? renderSidebarInner(true) : null}
       </aside>
     </>
   );

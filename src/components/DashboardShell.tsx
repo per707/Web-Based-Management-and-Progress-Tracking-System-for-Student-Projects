@@ -47,6 +47,18 @@ function isInsideHorizontalScrollOrForm(target: EventTarget | null, boundary: HT
   return false;
 }
 
+function isInteractiveElement(target: EventTarget | null, boundary: HTMLElement | null): boolean {
+  let el = target as HTMLElement | null;
+  while (el && el !== boundary) {
+    const tag = el.tagName;
+    if (tag === "A" || tag === "BUTTON" || el.getAttribute("role") === "button") {
+      return true;
+    }
+    el = el.parentElement;
+  }
+  return false;
+}
+
 export function DashboardShell({
   currentUser,
   demoUsers,
@@ -63,11 +75,13 @@ export function DashboardShell({
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [isDraggingMobile, setIsDraggingMobile] = useState(false);
   const [isAnimatingClose, setIsAnimatingClose] = useState(false);
+  const [isNavigating, setIsNavigating] = useState(false);
 
   const shellRef = useRef<HTMLDivElement>(null);
   const mobileDrawerOpenRef = useRef(false);
   const hasPushedDrawerStateRef = useRef(false);
   const closeTimerRef = useRef<number | null>(null);
+  const navTimeoutRef = useRef<number | null>(null);
 
   const gestureRef = useRef<{
     startX: number;
@@ -76,6 +90,7 @@ export function DashboardShell({
     baseProgress: number;
     screenWidth: number;
     lastP: number;
+    startedOnInteractive: boolean;
     locked: "horizontal" | "vertical" | null;
   } | null>(null);
 
@@ -136,12 +151,23 @@ export function DashboardShell({
     }
   }, [triggerCloseAnimation]);
 
-  const handleNavigateMobile = useCallback(() => {
-    hasPushedDrawerStateRef.current = false;
-    setIsAnimatingClose(false);
-    setMobileDrawerOpen(false);
-    applyDrawerProgress(0);
-  }, [applyDrawerProgress]);
+  const handleNavigateMobile = useCallback(
+    (targetHref?: string) => {
+      if (targetHref && targetHref !== pathname) {
+        if (navTimeoutRef.current) window.clearTimeout(navTimeoutRef.current);
+        setIsNavigating(true);
+        navTimeoutRef.current = window.setTimeout(() => {
+          setIsNavigating(false);
+          navTimeoutRef.current = null;
+        }, 8000);
+      }
+      hasPushedDrawerStateRef.current = false;
+      setIsAnimatingClose(false);
+      setMobileDrawerOpen(false);
+      applyDrawerProgress(0);
+    },
+    [applyDrawerProgress, pathname]
+  );
 
   // Close mobile drawer when hardware/browser Back button is pressed
   useEffect(() => {
@@ -156,8 +182,21 @@ export function DashboardShell({
     return () => window.removeEventListener("popstate", onPopState);
   }, [triggerCloseAnimation]);
 
+  // Clear timers on unmount
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current) window.clearTimeout(closeTimerRef.current);
+      if (navTimeoutRef.current) window.clearTimeout(navTimeoutRef.current);
+    };
+  }, []);
+
   // Ensure drawer closes cleanly on route change without extra history.back()
   useEffect(() => {
+    if (navTimeoutRef.current) {
+      window.clearTimeout(navTimeoutRef.current);
+      navTimeoutRef.current = null;
+    }
+    setIsNavigating(false);
     hasPushedDrawerStateRef.current = false;
     setIsAnimatingClose(false);
     setMobileDrawerOpen(false);
@@ -192,6 +231,7 @@ export function DashboardShell({
       baseProgress,
       screenWidth,
       lastP: baseProgress,
+      startedOnInteractive: isInteractiveElement(e.target, shellRef.current),
       locked: null,
     };
   };
@@ -207,11 +247,12 @@ export function DashboardShell({
     if (g.locked === "vertical") return;
 
     if (g.locked === null) {
-      if (Math.abs(dy) > 8 && Math.abs(dy) > Math.abs(dx) * 1.1) {
+      const horizThreshold = g.startedOnInteractive ? 36 : 24;
+      if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx) * 1.1) {
         g.locked = "vertical";
         return;
       }
-      if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy) * 1.15) {
+      if (Math.abs(dx) > horizThreshold && Math.abs(dx) > Math.abs(dy) * 1.4) {
         // Closed: swipe right reveals menu behind; Open: swipe left slides main view back over menu
         if ((!mobileDrawerOpen && dx > 0) || (mobileDrawerOpen && dx < 0)) {
           g.locked = "horizontal";
@@ -304,7 +345,17 @@ export function DashboardShell({
           onOpenMobileMenu={openMobileDrawer}
         />
 
-        <main className="flex-1 min-h-0 overflow-y-auto px-4 pb-8 pt-3 sm:px-6 md:px-8 overflow-x-hidden">
+        {isNavigating && (
+          <div
+            role="progressbar"
+            aria-label="กำลังโหลดหน้า"
+            className="h-0.5 w-full bg-primary/15 overflow-hidden shrink-0"
+          >
+            <div className="h-full w-2/3 bg-primary animate-pulse rounded-r-full" />
+          </div>
+        )}
+
+        <main className="flex-1 min-h-0 overflow-y-auto px-4 pb-8 pt-4 sm:pt-5 sm:px-6 md:px-8 overflow-x-hidden">
           {children}
         </main>
 

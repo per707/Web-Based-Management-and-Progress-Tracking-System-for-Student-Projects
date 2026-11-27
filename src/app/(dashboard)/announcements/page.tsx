@@ -174,7 +174,7 @@ export default async function AnnouncementsPage() {
                         <Pin className="w-3 h-3" /> ปักหมุด
                       </span>
                     )}
-                    {a.author.instructedTracks?.map((t: any) => (
+                    {a.author?.instructedTracks?.map((t: any) => (
                       <span
                         key={t.code}
                         className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200"
@@ -190,7 +190,7 @@ export default async function AnnouncementsPage() {
                       <Clock className="w-3.5 h-3.5 text-slate-400" />
                       {new Date(a.createdAt).toLocaleString("th-TH", { dateStyle: "medium" })}
                     </span>
-                    {(a.author.id === user.id || isAdmin) && (
+                    {(a.author?.id === user.id || isAdmin) && (
                       <form
                         action={async () => {
                           "use server";
@@ -215,7 +215,7 @@ export default async function AnnouncementsPage() {
                 </p>
 
                 <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
-                  <span>ผู้ประกาศ: <strong className="font-semibold text-slate-700">{a.author.name}</strong> (อาจารย์ประจำวิชา)</span>
+                  <span>ผู้ประกาศ: <strong className="font-semibold text-slate-700">{a.author?.name || "อาจารย์ประจำวิชา"}</strong> (อาจารย์ประจำวิชา)</span>
                 </div>
               </div>
             ))

@@ -2,38 +2,54 @@
 
 import { useState, useTransition } from "react";
 import { advisorRespondAction } from "@/actions/groupAndDefenseActions";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { PdfSignerModal } from "@/components/pdf-signer/PdfSignerModal";
 import { getProgramLevelLabel } from "@/lib/permissions";
 import {
-  Users,
   CheckCircle2,
   XCircle,
-  Clock,
   AlertCircle,
-  Printer,
-  ChevronRight,
-  BookOpen,
-  CalendarCheck,
+  FileText,
+  Download,
+  PenTool,
 } from "lucide-react";
 import Link from "next/link";
 
 interface AdvisorRequestsClientProps {
   advisorName: string;
   pendingRequests: any[];
-  activeGroups: any[];
+  activeGroupsCount: number;
 }
 
 export function AdvisorRequestsClient({
   advisorName,
   pendingRequests,
-  activeGroups,
+  activeGroupsCount,
 }: AdvisorRequestsClientProps) {
   const [isPending, startTransition] = useTransition();
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [confirmState, setConfirmState] = useState<{
+    groupId: string;
+    accept: boolean;
+  } | null>(null);
+  const [signingGroup, setSigningGroup] = useState<any | null>(null);
 
-  const handleResponse = (groupId: string, accept: boolean) => {
+  const handleResponse = (group: any, accept: boolean) => {
     setErrorMsg(null);
     setSuccessMsg(null);
+    const pdfUrl = group?.topicDefense?.tk1FileUrl as string | null | undefined;
+    if (accept && pdfUrl && pdfUrl.toLowerCase().endsWith(".pdf")) {
+      setSigningGroup(group);
+      return;
+    }
+    setConfirmState({ groupId: group.id, accept });
+  };
+
+  const executeResponse = () => {
+    if (!confirmState) return;
+    const { groupId, accept } = confirmState;
+    setConfirmState(null);
 
     startTransition(async () => {
       const res = await advisorRespondAction(groupId, accept);
@@ -51,6 +67,42 @@ export function AdvisorRequestsClient({
 
   return (
     <div className="space-y-6">
+      <ConfirmDialog
+        open={Boolean(confirmState)}
+        title={
+          confirmState?.accept
+            ? "ยืนยันยอมรับเป็นอาจารย์ที่ปรึกษา"
+            : "ยืนยันปฏิเสธคำขอเป็นที่ปรึกษา"
+        }
+        description={
+          confirmState?.accept
+            ? "เมื่อกดยอมรับแล้ว กลุ่มโครงงานนี้จะถูกล็อกรายชื่อสมาชิกถาวร และถือว่าผ่านการอนุมัติ ทค.1 ด่านที่ 1/3 ทันที"
+            : "ต้องการปฏิเสธคำขอเป็นที่ปรึกษาของกลุ่มนี้ใช่หรือไม่? นักศึกษาจะสามารถเลือกยื่นขออาจารย์ท่านอื่นได้"
+        }
+        confirmLabel={confirmState?.accept ? "ยืนยันยอมรับกลุ่ม" : "ยืนยันปฏิเสธ"}
+        variant={confirmState?.accept ? "primary" : "danger"}
+        loading={isPending}
+        onConfirm={executeResponse}
+        onCancel={() => setConfirmState(null)}
+      />
+      {signingGroup && signingGroup.topicDefense?.tk1FileUrl && (
+        <PdfSignerModal
+          open={Boolean(signingGroup)}
+          onClose={() => setSigningGroup(null)}
+          onSigned={() => {
+            setSigningGroup(null);
+            setSuccessMsg(
+              "ลงนามแบบ ทค.1 และยอมรับเป็นที่ปรึกษาเรียบร้อยแล้ว! นักศึกษาสามารถตรวจสอบไฟล์ฉบับลงนามและกดยื่นต่ออาจารย์ประจำวิชาได้"
+            );
+          }}
+          groupId={signingGroup.id}
+          groupCode={signingGroup.projectCode}
+          projectTitle={signingGroup.titleTh}
+          pdfUrl={signingGroup.topicDefense.tk1FileUrl}
+          stage="ADVISOR_ACCEPT"
+          signerName={advisorName}
+        />
+      )}
       {errorMsg && (
         <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-center gap-2">
           <AlertCircle className="w-4 h-4 shrink-0" />
@@ -76,7 +128,7 @@ export function AdvisorRequestsClient({
             </span>
             <div className="flex items-center gap-2 mt-0.5">
               <span className="text-sm font-bold text-slate-800">
-                ดูแลอยู่แล้ว {activeGroups.length} กลุ่ม
+                ดูแลอยู่แล้ว {activeGroupsCount} กลุ่ม
               </span>
               {pendingRequests.length > 0 && (
                 <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200 animate-pulse">
@@ -87,18 +139,24 @@ export function AdvisorRequestsClient({
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href="/projects"
+            className="px-3.5 py-1.5 rounded-xl text-xs font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 transition-colors shadow-2xs"
+          >
+            โครงงานในความดูแล ({activeGroupsCount})
+          </Link>
           <Link
             href="/review/tier1"
             className="px-3.5 py-1.5 rounded-xl text-xs font-bold text-purple-700 bg-purple-50 hover:bg-purple-100 border border-purple-200 transition-colors shadow-2xs"
           >
-            รายการรอพิจารณาเอกสาร
+            คิวตรวจเอกสาร
           </Link>
           <Link
-            href="/advisor/profile"
+            href="/settings"
             className="px-3.5 py-1.5 rounded-xl text-xs font-semibold text-slate-600 bg-white hover:bg-slate-100 border border-slate-200 transition-colors shadow-2xs"
           >
-            ตั้งค่าความเชี่ยวชาญ
+            โปรไฟล์และลายเซ็น
           </Link>
         </div>
       </div>
@@ -159,21 +217,71 @@ export function AdvisorRequestsClient({
                       </span>
                     ))}
                   </div>
+
+                  {/* Attached TK1 PDF for advisor review before signing */}
+                  {g.topicDefense?.tk1FileUrl ? (
+                    <div className="mt-3 p-3 rounded-xl bg-white/90 border border-indigo-200/80 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="min-w-0">
+                        <span className="font-bold text-indigo-900 flex items-center gap-1.5">
+                          <FileText className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                          <span className="truncate">
+                            {g.topicDefense.tk1FileName || "ทค.1.pdf"}
+                          </span>
+                        </span>
+                        {g.topicDefense.tk1Note && (
+                          <p className="text-[11px] text-slate-500 mt-0.5 line-clamp-2">
+                            {g.topicDefense.tk1Note}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <a
+                          href={g.topicDefense.tk1FileUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="px-2.5 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold inline-flex items-center gap-1 transition"
+                        >
+                          <FileText className="w-3.5 h-3.5" />
+                          <span>เปิดดู</span>
+                        </a>
+                        <a
+                          href={`${g.topicDefense.tk1FileUrl}?download=1`}
+                          className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold inline-flex items-center gap-1 transition"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>ดาวน์โหลด</span>
+                        </a>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="mt-2.5 text-[11px] text-amber-800">
+                      * กลุ่มนี้ยื่นคำขอแบบเดิมโดยยังไม่มีไฟล์ PDF แนบ (สามารถตอบรับได้ตามปกติ)
+                    </p>
+                  )}
                 </div>
 
                 {/* Actions */}
                 <div className="flex items-center gap-2 shrink-0 pt-2 md:pt-0 border-t md:border-t-0 border-amber-200/60">
                   <button
-                    onClick={() => handleResponse(g.id, true)}
+                    onClick={() => handleResponse(g, true)}
                     disabled={isPending}
                     className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 shadow-sm transition flex items-center gap-1.5"
                   >
-                    <CheckCircle2 className="w-4 h-4" />
-                    <span>ยอมรับเป็นที่ปรึกษา</span>
+                    {g.topicDefense?.tk1FileUrl?.toLowerCase().endsWith(".pdf") ? (
+                      <>
+                        <PenTool className="w-4 h-4" />
+                        <span>ยอมรับและลงนาม ทค.1</span>
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span>ยอมรับเป็นที่ปรึกษา</span>
+                      </>
+                    )}
                   </button>
 
                   <button
-                    onClick={() => handleResponse(g.id, false)}
+                    onClick={() => handleResponse(g, false)}
                     disabled={isPending}
                     className="px-4 py-2 rounded-xl text-xs font-bold text-rose-700 bg-white hover:bg-rose-50 border border-rose-200 shadow-xs transition flex items-center gap-1.5"
                   >
@@ -183,116 +291,6 @@ export function AdvisorRequestsClient({
                 </div>
               </div>
             ))}
-          </div>
-        )}
-      </div>
-
-      {/* 2. Active Advised Projects Section */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm">
-        <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
-          <div className="flex items-center gap-2">
-            <Users className="w-4 h-4 text-purple-600" />
-            <h3 className="text-base font-bold text-slate-800">
-              โครงงานในความดูแลที่ตอบรับแล้ว ({activeGroups.length} กลุ่ม)
-            </h3>
-          </div>
-          <Link
-            href="/review/tier1"
-            className="text-xs font-bold text-indigo-600 hover:underline flex items-center gap-1"
-          >
-            ไปยังรายการรอพิจารณา <ChevronRight className="w-3.5 h-3.5" />
-          </Link>
-        </div>
-
-        {activeGroups.length === 0 ? (
-          <div className="text-center py-8 text-xs text-slate-400">
-            ยังไม่มีโครงงานที่ตอบรับเป็นที่ปรึกษา
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {activeGroups.map((g) => {
-              const def = g.topicDefense;
-              const isDefensePassed = def?.status === "PASSED";
-              const isCond = def?.status === "CONDITIONAL_PASSED";
-              const isSched = def?.status === "SCHEDULED";
-              const tk1 = def?.tk1Status || "NOT_SUBMITTED";
-              const approvedSubmissions = g.submissions.filter(
-                (s: any) => s.status === "APPROVED"
-              ).length;
-
-              const statusLabel = isDefensePassed
-                ? "✓ ผ่านสอบหัวข้อแล้ว"
-                : isCond
-                ? "⚠️ รอท่านรับรองงานแก้เงื่อนไข"
-                : isSched
-                ? "📅 มีตารางสอบหัวข้อแล้ว"
-                : tk1 === "APPROVED"
-                ? "ทค.1 ครบ 3/3 • พร้อมนัดสอบ"
-                : tk1 === "PENDING_DEPT_HEAD"
-                ? "ทค.1: รอหัวหน้าแผนก (3/3)"
-                : tk1 === "PENDING_INSTRUCTOR"
-                ? "ทค.1: รอประจำวิชา (2/3)"
-                : tk1.startsWith("CHANGES_REQUESTED")
-                ? "⚠️ ทค.1 ถูกส่งกลับแก้ไข"
-                : "รอนักศึกษายื่นแบบ ทค.1";
-
-              return (
-                <div
-                  key={g.id}
-                  className="p-5 rounded-2xl border border-slate-200 bg-white hover:border-purple-300 transition shadow-xs flex flex-col justify-between"
-                >
-                  <div>
-                    <div className="flex flex-wrap items-center justify-between gap-1.5 mb-2">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-xs font-bold text-indigo-700 px-2 py-0.5 rounded bg-indigo-50 border border-indigo-200">
-                          {g.projectCode}
-                        </span>
-                        {g.track && (
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
-                            {getProgramLevelLabel(g.track.level)} • {g.track.majorName}
-                          </span>
-                        )}
-                      </div>
-                      <span
-                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                          isDefensePassed
-                            ? "bg-emerald-100 text-emerald-800"
-                            : isCond || tk1.startsWith("CHANGES_REQUESTED")
-                            ? "bg-rose-100 text-rose-800"
-                            : isSched
-                            ? "bg-blue-100 text-blue-800"
-                            : "bg-amber-100 text-amber-800"
-                        }`}
-                      >
-                        {statusLabel}
-                      </span>
-                    </div>
-
-                    <h4 className="text-sm font-bold text-slate-800 line-clamp-2">{g.titleTh}</h4>
-                    {g.titleEn && (
-                      <p className="text-xs text-slate-400 truncate mt-0.5">{g.titleEn}</p>
-                    )}
-
-                    <div className="mt-3 text-xs text-slate-500">
-                      <span className="font-semibold text-slate-600">สมาชิก: </span>
-                      {g.members.map((m: any) => m.user.name).join(", ")}
-                    </div>
-                  </div>
-
-                  <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
-                    <span className="text-slate-500">
-                      งานที่ผ่านการอนุมัติ: <strong>{approvedSubmissions} ชิ้น</strong>
-                    </span>
-                    <Link
-                      href={`/projects/${g.id}`}
-                      className="text-xs font-bold text-purple-700 hover:underline flex items-center gap-1"
-                    >
-                      เปิดดูเอกสารกลุ่มนี้ →
-                    </Link>
-                  </div>
-                </div>
-              );
-            })}
           </div>
         )}
       </div>

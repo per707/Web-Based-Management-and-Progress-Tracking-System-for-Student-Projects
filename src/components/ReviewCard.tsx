@@ -2,17 +2,19 @@
 
 import { useState, useTransition } from "react";
 import { reviewSubmissionAction } from "@/actions/submissionActions";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { PdfDocumentViewer } from "@/components/PdfDocumentViewer";
 import {
   FileText,
   CheckCircle,
   AlertTriangle,
-  ExternalLink,
   UserCheck,
   Clock,
   Send,
   XCircle,
   Eye,
   Download,
+  ExternalLink,
   X,
 } from "lucide-react";
 
@@ -26,6 +28,7 @@ export function ReviewCard({ submission, currentTier }: ReviewCardProps) {
   const [comment, setComment] = useState("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
+  const [showConfirm, setShowConfirm] = useState(false);
   const [isPending, startTransition] = useTransition();
 
   const handleReview = (e: React.FormEvent) => {
@@ -36,6 +39,13 @@ export function ReviewCard({ submission, currentTier }: ReviewCardProps) {
       setErrorMsg("กรุณาระบุข้อเสนอแนะหรือจุดที่ต้องปรับปรุงแก้ไขสำหรับการสั่งแก้ไข");
       return;
     }
+
+    setShowConfirm(true);
+  };
+
+  const confirmReview = () => {
+    setShowConfirm(false);
+    setErrorMsg(null);
 
     startTransition(async () => {
       const res = await reviewSubmissionAction({
@@ -50,8 +60,41 @@ export function ReviewCard({ submission, currentTier }: ReviewCardProps) {
     });
   };
 
+  const targetTitle = `${submission.task?.title || "เอกสาร"}${
+    submission.weekNumber ? ` (สัปดาห์ที่ ${submission.weekNumber})` : ""
+  }`;
+  const groupCode = submission.group?.projectCode || "-";
+
   return (
     <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm hover:shadow-md transition-shadow">
+      <ConfirmDialog
+        open={showConfirm}
+        title={
+          action === "APPROVE"
+            ? currentTier === 1
+              ? "ยืนยันเห็นชอบและส่งต่อเอกสาร"
+              : "ยืนยันอนุมัติเอกสารผ่านสมบูรณ์"
+            : "ยืนยันส่งคืนเอกสารเพื่อปรับปรุงแก้ไข"
+        }
+        description={
+          action === "APPROVE"
+            ? currentTier === 1
+              ? `ต้องการยืนยันเห็นชอบ "${targetTitle}" ของกลุ่ม ${groupCode} เพื่อส่งต่อให้อาจารย์ประจำวิชาพิจารณาอนุมัติใช่หรือไม่?`
+              : `ต้องการอนุมัติผ่านสมบูรณ์ให้ "${targetTitle}" ของกลุ่ม ${groupCode} เพื่อปลดล็อกขั้นตอนถัดไปใช่หรือไม่?`
+            : `ต้องการส่งคืน "${targetTitle}" ของกลุ่ม ${groupCode} ให้นักศึกษาปรับปรุงแก้ไขตามข้อเสนอแนะใช่หรือไม่?`
+        }
+        confirmLabel={
+          action === "APPROVE"
+            ? currentTier === 1
+              ? "ยืนยันเห็นชอบและส่งต่อ"
+              : "ยืนยันอนุมัติผ่านสมบูรณ์"
+            : "ยืนยันส่งคืนแก้ไข"
+        }
+        variant={action === "APPROVE" ? "primary" : "danger"}
+        loading={isPending}
+        onConfirm={confirmReview}
+        onCancel={() => setShowConfirm(false)}
+      />
       {/* Top Header */}
       <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100">
         <div>
@@ -230,7 +273,7 @@ export function ReviewCard({ submission, currentTier }: ReviewCardProps) {
           />
           {action === "APPROVE" && !comment.trim() && (
             <p className="text-xs text-slate-500 mt-1 italic">
-              ℹ️ หากไม่พิมพ์ข้อความ ระบบจะบันทึกข้อความมาตรฐาน &quot;ผ่านการอนุมัติตามเกณฑ์มาตรฐาน&quot; ลงใน Sticky Feedback ให้อัตโนมัติ
+              ℹ️ หากไม่พิมพ์ข้อความ ระบบจะบันทึกข้อความมาตรฐาน &quot;ผ่านการอนุมัติตามเกณฑ์มาตรฐาน&quot; ลงในความเห็นจากอาจารย์ผู้ตรวจให้อัตโนมัติ
             </p>
           )}
         </div>
@@ -258,95 +301,124 @@ export function ReviewCard({ submission, currentTier }: ReviewCardProps) {
       </form>
 
       {/* Preview Modal for Reviewers */}
-      {isPreviewOpen && submission?.filePath && (
-        <div
-          onClick={() => setIsPreviewOpen(false)}
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-2xl shadow-2xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden border border-slate-200"
-          >
-            {/* Modal Header */}
-            <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 bg-slate-50">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-8 h-8 rounded-lg bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0">
-                  <FileText className="w-4 h-4" />
+      {isPreviewOpen &&
+        submission?.filePath &&
+        (() => {
+          const isPdf = Boolean(
+            submission.filePath.toLowerCase().split("?")[0].endsWith(".pdf") ||
+              submission.fileName?.toLowerCase().endsWith(".pdf")
+          );
+          return (
+            <div
+              onClick={() => setIsPreviewOpen(false)}
+              className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/60 backdrop-blur-xs"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className={`bg-surface rounded-3xl shadow-2xl w-full max-w-4xl ${
+                  isPdf ? "h-[88vh] sm:h-[86vh]" : "max-h-[90vh]"
+                } flex flex-col overflow-hidden border border-hairline`}
+              >
+                {/* Modal Header */}
+                <div className="flex items-center justify-between gap-2 px-4 sm:px-5 py-3.5 border-b border-hairline bg-surface shrink-0">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+                      <FileText className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <h4 className="text-sm font-bold text-ink truncate max-w-md">
+                        {submission.fileName || "เอกสารโครงงาน"}
+                      </h4>
+                      <p className="text-[11px] text-ink-muted truncate">
+                        กลุ่ม {submission.group?.projectCode || ""} •{" "}
+                        {submission.task?.title || "เอกสาร"}
+                        {submission.fileSize
+                          ? ` • ${(submission.fileSize / 1024 / 1024).toFixed(2)} MB`
+                          : ""}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                    <a
+                      href={submission.filePath}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold text-ink-secondary bg-surface hover:bg-canvas border border-hairline transition-colors"
+                      title="เปิดในแท็บใหม่"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">แท็บใหม่</span>
+                    </a>
+                    <a
+                      href={submission.filePath}
+                      download={submission.fileName || "file"}
+                      className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-semibold text-ink-secondary bg-surface hover:bg-canvas border border-hairline transition-colors"
+                      title="ดาวน์โหลด"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">ดาวน์โหลด</span>
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => setIsPreviewOpen(false)}
+                      className="p-1.5 text-ink-muted hover:text-ink hover:bg-canvas rounded-lg transition-colors cursor-pointer"
+                      title="ปิดหน้าต่าง"
+                      aria-label="ปิดหน้าต่าง"
+                    >
+                      <X className="w-5 h-5" />
+                    </button>
+                  </div>
                 </div>
-                <div className="min-w-0">
-                  <h4 className="text-sm font-bold text-slate-800 truncate max-w-md">
-                    {submission.fileName || "เอกสารโครงงาน"}
-                  </h4>
-                  <p className="text-[11px] text-slate-500">
-                    กลุ่ม {submission.group?.projectCode || ""} • {submission.task?.title || "เอกสาร"}
-                    {submission.fileSize ? ` • ${(submission.fileSize / 1024 / 1024).toFixed(2)} MB` : ""}
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <a
-                  href={submission.filePath}
-                  download={submission.fileName || "file"}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 transition-colors shadow-2xs"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>ดาวน์โหลด</span>
-                </a>
-                <button
-                  type="button"
-                  onClick={() => setIsPreviewOpen(false)}
-                  className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 rounded-lg transition-colors cursor-pointer"
-                  title="ปิดหน้าต่าง"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-            </div>
 
-            {/* Modal Body */}
-            <div className="flex-1 p-4 bg-slate-100 overflow-auto flex items-center justify-center min-h-[420px]">
-              {submission.filePath.toLowerCase().endsWith(".pdf") ||
-                submission.fileName?.toLowerCase().endsWith(".pdf") ? (
-                <iframe
-                  src={submission.filePath}
-                  className="w-full h-[70vh] rounded-xl bg-white border border-slate-200 shadow-inner"
-                  title="PDF Preview"
-                />
-              ) : (
-                <div className="max-w-md w-full bg-white p-6 rounded-2xl border border-slate-200 shadow-sm text-center">
-                  <div className="w-16 h-16 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto mb-4 border border-blue-100">
-                    <FileText className="w-8 h-8" />
+                {/* Modal Body */}
+                {isPdf ? (
+                  <div className="flex-1 min-h-0 flex flex-col">
+                    <PdfDocumentViewer
+                      key={submission.filePath}
+                      url={submission.filePath}
+                      title={submission.fileName || "เอกสารโครงงาน"}
+                      showBuiltInControls
+                    />
                   </div>
-                  <h5 className="text-base font-bold text-slate-800 mb-1 break-all">
-                    {submission.fileName || "เอกสาร Word (.docx)"}
-                  </h5>
-                  <p className="text-xs text-slate-500 mb-4">
-                    ไฟล์ประเภท Microsoft Word (.docx)
-                    {submission.fileSize ? ` • ขนาด ${(submission.fileSize / 1024 / 1024).toFixed(2)} MB` : ""}
-                  </p>
-                  <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-left text-xs text-amber-800 space-y-1.5 mb-5">
-                    <p className="font-semibold text-amber-900 flex items-center gap-1.5">
-                      <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-                      คำแนะนำสำหรับการตรวจเอกสาร Word:
-                    </p>
-                    <p className="text-[11px] leading-relaxed text-amber-800">
-                      เว็บเบราว์เซอร์ไม่สามารถแสดงผลไฟล์ .docx แบบอินไลน์ได้ กรุณาดาวน์โหลดไฟล์เพื่อเปิดตรวจในโปรแกรม Microsoft Word หรือแนะนำให้นักศึกษาแปลงไฟล์เป็น PDF (.pdf) ก่อนส่งในครั้งถัดไป
-                    </p>
+                ) : (
+                  <div className="flex-1 p-4 bg-slate-100 overflow-auto flex items-center justify-center min-h-[420px]">
+                    <div className="max-w-md w-full bg-white p-6 rounded-2xl border border-slate-200 shadow-sm text-center">
+                      <div className="w-16 h-16 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto mb-4 border border-blue-100">
+                        <FileText className="w-8 h-8" />
+                      </div>
+                      <h5 className="text-base font-bold text-slate-800 mb-1 break-all">
+                        {submission.fileName || "เอกสาร Word (.docx)"}
+                      </h5>
+                      <p className="text-xs text-slate-500 mb-4">
+                        ไฟล์ประเภท Microsoft Word (.docx)
+                        {submission.fileSize
+                          ? ` • ขนาด ${(submission.fileSize / 1024 / 1024).toFixed(2)} MB`
+                          : ""}
+                      </p>
+                      <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-left text-xs text-amber-800 space-y-1.5 mb-5">
+                        <p className="font-semibold text-amber-900 flex items-center gap-1.5">
+                          <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                          คำแนะนำสำหรับการตรวจเอกสาร Word:
+                        </p>
+                        <p className="text-[11px] leading-relaxed text-amber-800">
+                          เว็บเบราว์เซอร์ไม่สามารถแสดงผลไฟล์ .docx แบบอินไลน์ได้ กรุณาดาวน์โหลดไฟล์เพื่อเปิดตรวจในโปรแกรม Microsoft Word หรือแนะนำให้นักศึกษาแปลงไฟล์เป็น PDF (.pdf) ก่อนส่งในครั้งถัดไป
+                        </p>
+                      </div>
+                      <a
+                        href={submission.filePath}
+                        download={submission.fileName || "document.docx"}
+                        className="inline-flex items-center justify-center gap-2 w-full py-2.5 px-4 rounded-xl text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 shadow-sm transition-all"
+                      >
+                        <Download className="w-4 h-4" />
+                        <span>ดาวน์โหลดไฟล์เพื่อเปิดใน Word</span>
+                      </a>
+                    </div>
                   </div>
-                  <a
-                    href={submission.filePath}
-                    download={submission.fileName || "document.docx"}
-                    className="inline-flex items-center justify-center gap-2 w-full py-2.5 px-4 rounded-xl text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 shadow-sm transition-all"
-                  >
-                    <Download className="w-4 h-4" />
-                    <span>ดาวน์โหลดไฟล์เพื่อเปิดใน Word</span>
-                  </a>
-                </div>
-              )}
+                )}
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          );
+        })()}
     </div>
   );
 }

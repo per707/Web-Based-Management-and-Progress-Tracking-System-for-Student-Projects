@@ -37,10 +37,17 @@ export default async function Tier2ReviewPage() {
           track: { select: { level: true, majorName: true } },
         },
       },
-      task: { select: { title: true } },
+      task: {
+        select: {
+          code: true,
+          title: true,
+          category: { select: { code: true } },
+        },
+      },
       submittedBy: { select: { name: true } },
     },
     orderBy: { submittedAt: "asc" },
+    take: 100,
   });
 
   return (

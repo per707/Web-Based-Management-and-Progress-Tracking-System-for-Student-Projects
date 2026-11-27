@@ -127,7 +127,7 @@ export function Header({
   };
 
   return (
-    <header className="sticky top-0 z-30 bg-surface/90 backdrop-blur-md shrink-0">
+    <header className="sticky top-0 z-30 bg-surface/90 backdrop-blur-md border-b border-hairline/70 shrink-0">
       <div className="flex items-center justify-between gap-2 px-3 sm:px-6 md:px-8 py-2.5 sm:py-3.5">
         {/* Left: Mobile Drawer Trigger + Quiet System Title */}
         <div className="flex items-center gap-2 min-w-0">

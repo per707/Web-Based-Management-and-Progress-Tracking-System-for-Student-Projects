@@ -5,20 +5,16 @@ import Link from "next/link";
 import {
   FolderOpen,
   Search,
-  Filter,
   Users,
   UserCheck,
   CheckCircle2,
   Clock,
   ArrowRight,
-  BookOpen,
-  CalendarCheck,
-  Sparkles,
 } from "lucide-react";
 
 interface ProjectsDirectoryClientViewProps {
   userRole: string;
-  userName: string;
+  userName?: string;
   projects: any[];
   advisorsList?: { id: string; name: string }[];
 }
@@ -35,7 +31,6 @@ function normalizeSearchText(str?: string | null): string {
 
 export function ProjectsDirectoryClientView({
   userRole,
-  userName,
   projects,
   advisorsList = [],
 }: ProjectsDirectoryClientViewProps) {
@@ -170,25 +165,47 @@ export function ProjectsDirectoryClientView({
         <div>
           <div className="flex items-center gap-2">
             <span
-              className={`w-2.5 h-2.5 rounded-full ${isAdvisor ? "bg-purple-600" : "bg-blue-600"
-                }`}
+              className={`w-2.5 h-2.5 rounded-full ${
+                userRole === "DEPT_HEAD"
+                  ? "bg-violet-600"
+                  : isAdvisor
+                  ? "bg-purple-600"
+                  : "bg-blue-600"
+              }`}
             />
             <span
-              className={`text-xs font-bold uppercase tracking-wider ${isAdvisor ? "text-purple-700" : "text-blue-700"
-                }`}
+              className={`text-xs font-bold uppercase tracking-wider ${
+                userRole === "DEPT_HEAD"
+                  ? "text-violet-700"
+                  : isAdvisor
+                  ? "text-purple-700"
+                  : "text-blue-700"
+              }`}
             >
-              {isAdvisor
-                ? "อาจารย์ที่ปรึกษา (Project Advisor)"
+              {userRole === "DEPT_HEAD"
+                ? "หัวหน้าแผนกวิชา (Department Head)"
+                : isAdvisor
+                ? "อาจารย์ (งานอาจารย์ที่ปรึกษา)"
+                : userRole === "ADMIN"
+                ? "ผู้ดูแลระบบ (System Admin)"
                 : "อาจารย์ประจำวิชา (Course Instructor)"}
             </span>
           </div>
           <h2 className="text-2xl font-black text-slate-800 tracking-tight mt-0.5">
-            {isAdvisor ? "โครงงานในความดูแล" : "โครงงานทั้งหมดในรายวิชา"}
+            {userRole === "DEPT_HEAD"
+              ? "คลังโครงงานทั้งแผนกวิชา (ทุกสาขา)"
+              : isAdvisor
+              ? "โครงงานในความดูแล"
+              : userRole === "ADMIN"
+              ? "คลังโครงงานทั้งหมดในระบบ"
+              : "โครงงานในสาขาที่รับผิดชอบ"}
           </h2>
           <p className="text-xs text-slate-500 mt-1">
-            {isAdvisor
+            {userRole === "DEPT_HEAD"
+              ? `ภาพรวมโครงงานนักศึกษาทุกสาขาในแผนกวิชา (${totalCount} กลุ่ม) สามารถกรองตามสาขา อาจารย์ที่ปรึกษา และสถานะการสอบได้`
+              : isAdvisor
               ? `รายชื่อกลุ่มโครงงานทั้งหมดที่ท่านรับเป็นที่ปรึกษา (${totalCount} กลุ่ม) สามารถเปิดดูเอกสารและประวัติการส่งงานได้ทุกชิ้น`
-              : `คลังข้อมูลและภาพรวมโครงงานทั้งหมดในแผนกวิชา (${totalCount} กลุ่ม) สามารถตรวจสอบความก้าวหน้าและเปิดดูเอกสารของนักศึกษาได้`}
+              : `คลังข้อมูลโครงงานในความรับผิดชอบ (${totalCount} กลุ่ม) สามารถตรวจสอบความก้าวหน้าและเปิดดูเอกสารของนักศึกษาได้`}
           </p>
         </div>
 
@@ -210,13 +227,13 @@ export function ProjectsDirectoryClientView({
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
           {/* Search Input */}
           <div className="relative flex-1">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={searchTerm}
               onChange={(e) => handleSearchChange(e.target.value)}
               placeholder="ค้นหารหัสกลุ่ม, ชื่อโครงงาน, ชื่อนักศึกษา หรือ รหัสนักศึกษา..."
-              className="w-full pl-9.5 pr-4 py-2 text-xs rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all bg-slate-50/50 focus:bg-white"
+              className="w-full pl-10 pr-8 py-2 text-xs rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all bg-slate-50/50 focus:bg-white"
             />
             {searchTerm && (
               <button
