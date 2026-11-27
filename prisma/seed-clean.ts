@@ -245,7 +245,7 @@ async function main() {
       level: "PVC",
       majorName: "เทคโนโลยีคอมพิวเตอร์ (ปวช.)",
       totalWeeks: 18,
-      defenseSchedulingMode: "INSTRUCTOR_FIRST",
+      defenseSchedulingMode: "STUDENT_BOOKING",
       instructorId: instPvc.id,
     },
     {
@@ -261,7 +261,7 @@ async function main() {
       level: "PVS",
       majorName: "เครือข่าย",
       totalWeeks: 15,
-      defenseSchedulingMode: "INSTRUCTOR_FIRST",
+      defenseSchedulingMode: "STUDENT_BOOKING",
       instructorId: instNet.id,
     },
     {
@@ -277,7 +277,7 @@ async function main() {
       level: "PVS",
       majorName: "เทคโนโลยีคอมพิวเตอร์",
       totalWeeks: 15,
-      defenseSchedulingMode: "INSTRUCTOR_FIRST",
+      defenseSchedulingMode: "STUDENT_BOOKING",
       instructorId: instTech.id,
     },
   ];

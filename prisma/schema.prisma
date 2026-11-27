@@ -11,7 +11,7 @@ datasource db {
 model User {
   id                  String         @id @default(cuid())
   username            String         @unique
-  password            String         @default("123456")
+  password            String
   name                String
   role                String         // "STUDENT", "ADVISOR", "INSTRUCTOR", "ADMIN"
   email               String?
@@ -19,6 +19,7 @@ model User {
   studentCode         String?        @unique
   expertise           String?        // ความเชี่ยวชาญของอาจารย์
   bio                 String?        // คำอธิบายโปรไฟล์/ผลงาน/หัวข้อที่รับ
+  savedSignatureUrl   String?        // พาธรูปลายเซ็น PNG ประจำตัวอาจารย์ (Private Storage)
   isDepartmentHead    Boolean        @default(false) // ตำแหน่งหัวหน้าแผนก (ถือร่วมกับบทบาทอื่นได้)
   isAdmin             Boolean        @default(false) // สิทธิ์ผู้ดูแลระบบ / จัดการเหตุฉุกเฉิน
   programLevel        String?        // "PVC" (ปวช.) | "PVS" (ปวส.) สำหรับนักศึกษา
@@ -26,9 +27,10 @@ model User {
   
   groupMemberships    GroupMember[]
   advisedGroups       ProjectGroup[] @relation("GroupAdvisor")
-  instructedTracks    CourseTrack[]  @relation("TrackInstructor")
-  expertTopicDefenses TopicDefense[] @relation("TopicDefenseExpert")
-  submissionsCreated  Submission[]   @relation("SubmittedByUser")
+  instructedTracks    CourseTrack[]             @relation("TrackInstructor")
+  expertTopicDefenses TopicDefense[]            @relation("TopicDefenseExpert")
+  defenseReviews      DefenseCommitteeReview[]  @relation("DefenseCommitteeReviewer")
+  submissionsCreated  Submission[]              @relation("SubmittedByUser")
   feedbacks           Feedback[]     @relation("ReviewerFeedbacks")
   announcements       Announcement[]
   notifications       Notification[]
@@ -66,6 +68,7 @@ model ProjectGroup {
   updatedAt           DateTime       @updatedAt
 
   @@index([advisorId, isLocked])
+  @@index([advisorId, status])
   @@index([termId, trackId])
   @@index([trackId, status])
   @@index([status])
@@ -97,6 +100,7 @@ model TopicDefense {
   // NOT_SUBMITTED, PENDING_INSTRUCTOR, CHANGES_REQUESTED_INSTRUCTOR, PENDING_DEPT_HEAD, CHANGES_REQUESTED_DEPT_HEAD, APPROVED
   tk1FileUrl                String?
   tk1FileName               String?
+  tk1SignedBackupUrl        String?
   tk1Note                   String?
   tk1SubmittedAt            DateTime?
   tk1InstructorApprovedAt   DateTime?
@@ -120,23 +124,57 @@ model TopicDefense {
   proposedDate              DateTime?     // วันเวลาที่นักศึกษาเสนอ
   room                      String?       // ห้องสอบ / ลิงก์ออนไลน์
   presentationUrl           String?       // ไฟล์สไลด์/เอกสารประกอบสอบ
+  presentationLink          String?       // ลิงก์สไลด์/เดโม/ห้องสอบออนไลน์ (เช่น Canva, Google Slides, Meet)
 
   // Final Schedule & Evaluation
-  scheduledDate             DateTime?
-  examNote                  String?
-  conditionNote             String?       // รายละเอียดเงื่อนไขที่ต้องแก้ไขกรณี CONDITIONAL_PASSED
-  conditionFile             String?       // ไฟล์ ทค.1 ฉบับปรับปรุงตามเงื่อนไข
-  conditionCleared          Boolean       @default(false)
-  conditionApprovedAt       DateTime?
-  examinedAt                DateTime?
+  scheduledDate               DateTime?
+  examNote                    String?
+  advisorExamComment          String?
+  instructorExamComment       String?
+  expertExamComment           String?
+  conditionNote               String?       // รายละเอียดเงื่อนไขที่ต้องแก้ไขกรณี CONDITIONAL_PASSED
+  conditionFile               String?       // ไฟล์ ทค.1 ฉบับปรับปรุงตามเงื่อนไข
+  conditionLink               String?       // ลิงก์เอกสาร/ผลงานแก้ไขตามเงื่อนไข
+  conditionCleared            Boolean       @default(false)
+  conditionApprovedAt         DateTime?
+  requireAdvisorClearance     Boolean       @default(false)
+  advisorClearedAt            DateTime?
+  requireExpertClearance      Boolean       @default(false)
+  expertClearedAt             DateTime?
+  requireInstructorClearance  Boolean       @default(false)
+  instructorClearedAt         DateTime?
+  examinedAt                  DateTime?
+  reviews                     DefenseCommitteeReview[]
 
   createdAt                 DateTime      @default(now())
   updatedAt                 DateTime      @updatedAt
 
   @@index([status])
+  @@index([status, scheduledDate])
   @@index([tk1Status])
   @@index([expertId])
+  @@index([expertId, expertStatus])
   @@index([scheduledDate])
+}
+
+model DefenseCommitteeReview {
+  id              String       @id @default(cuid())
+  defenseId       String
+  defense         TopicDefense @relation(fields: [defenseId], references: [id], onDelete: Cascade)
+  reviewerId      String?
+  reviewer        User?        @relation("DefenseCommitteeReviewer", fields: [reviewerId], references: [id], onDelete: SetNull)
+  role            String       // "ADVISOR" | "EXPERT" | "INSTRUCTOR"
+  comment         String?
+  hasCondition    Boolean      @default(false)
+  conditionDetail String?
+  clearedAt       DateTime?
+
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  @@unique([defenseId, role])
+  @@index([defenseId])
+  @@index([reviewerId])
 }
 
 model TaskCategory {
@@ -169,6 +207,9 @@ model DeliverableTask {
 
   createdAt               DateTime          @default(now())
   updatedAt           DateTime          @updatedAt
+
+  @@index([categoryId, sequence])
+  @@index([prerequisiteTaskId])
 }
 
 model WeeklyTk2Schedule {
@@ -196,7 +237,7 @@ model Submission {
   task                DeliverableTask    @relation(fields: [taskId], references: [id])
   weekNumber          Int                @default(0) // 0 = general chapters, 1-18 = TK2
   weeklyScheduleId    String?
-  weeklySchedule      WeeklyTk2Schedule? @relation(fields: [weeklyScheduleId], references: [id])
+  weeklySchedule      WeeklyTk2Schedule? @relation(fields: [weeklyScheduleId], references: [id], onDelete: SetNull)
 
   filePath            String?
   fileName            String?
@@ -218,6 +259,8 @@ model Submission {
   @@unique([groupId, taskId, weekNumber])
   @@index([status, submittedAt])
   @@index([groupId, status])
+  @@index([taskId])
+  @@index([weeklyScheduleId])
   @@index([submittedById])
 }
 
@@ -225,14 +268,14 @@ model Feedback {
   id                  String         @id @default(cuid())
   submissionId        String
   submission          Submission     @relation(fields: [submissionId], references: [id], onDelete: Cascade)
-  reviewerId          String
-  reviewer            User           @relation("ReviewerFeedbacks", fields: [reviewerId], references: [id])
+  reviewerId          String?
+  reviewer            User?          @relation("ReviewerFeedbacks", fields: [reviewerId], references: [id], onDelete: SetNull)
   reviewerTier        Int
   action              String         // "APPROVE", "REQUEST_CHANGES", "UNDO_APPROVAL"
   comment             String
   createdAt           DateTime       @default(now())
 
-  @@index([submissionId])
+  @@index([submissionId, createdAt(sort: Desc)])
   @@index([reviewerId])
 }
 
@@ -241,12 +284,13 @@ model Announcement {
   title               String
   content             String
   isPinned            Boolean        @default(false)
-  authorId            String
-  author              User           @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  authorId            String?
+  author              User?          @relation(fields: [authorId], references: [id], onDelete: SetNull)
   createdAt           DateTime       @default(now())
   updatedAt           DateTime       @updatedAt
 
   @@index([isPinned, createdAt])
+  @@index([authorId])
 }
 
 model ExamSchedule {
@@ -272,7 +316,7 @@ model Notification {
   isRead              Boolean        @default(false)
   createdAt           DateTime       @default(now())
 
-  @@index([userId, isRead, createdAt])
+  @@index([userId, isRead, createdAt(sort: Desc)])
 }
 
 model AcademicTerm {
@@ -300,7 +344,9 @@ model CourseTrack {
   majorName             String              // ชื่อสาขางาน/กลุ่มเรียน
   totalWeeks            Int                 @default(18) // ปวช.=18, ปวส.=15
   startDate             DateTime
-  defenseSchedulingMode String              @default("INSTRUCTOR_FIRST") // "INSTRUCTOR_FIRST" | "STUDENT_BOOKING"
+  defenseSchedulingMode String              @default("STUDENT_BOOKING") // Unified mode: student booking + instructor open/close & fast-pass
+  isTopicDefenseOpen    Boolean             @default(true)
+  isFinalDefenseOpen    Boolean             @default(false)
 
   instructorId          String?
   instructor            User?               @relation("TrackInstructor", fields: [instructorId], references: [id], onDelete: SetNull)
