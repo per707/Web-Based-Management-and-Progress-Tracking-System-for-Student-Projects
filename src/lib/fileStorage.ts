@@ -4,22 +4,172 @@ import { supabaseAdmin, SUBMISSIONS_BUCKET, isLocalStorageDriver } from "@/lib/s
 
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024; // 25 MB
 
+export function isPdfBuffer(buf: Uint8Array): boolean {
+  return (
+    buf.length >= 4 &&
+    buf[0] === 0x25 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x44 &&
+    buf[3] === 0x46
+  );
+}
+
+export function isPngBuffer(buf: Uint8Array): boolean {
+  return (
+    buf.length >= 8 &&
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47 &&
+    buf[4] === 0x0d &&
+    buf[5] === 0x0a &&
+    buf[6] === 0x1a &&
+    buf[7] === 0x0a
+  );
+}
+
+export async function saveProtectedBuffer(params: {
+  buffer: Buffer | Uint8Array;
+  prefix: string;
+  extension: string;
+  contentType: string;
+}): Promise<{ filePath: string; storedFileName: string } | { error: string }> {
+  const { buffer, prefix, extension, contentType } = params;
+  const safePrefix = prefix.replace(/[^a-zA-Z0-9_-]/g, "");
+  const safeExt = extension.startsWith(".") ? extension.toLowerCase() : `.${extension.toLowerCase()}`;
+  const storedFileName = `${safePrefix}_${Date.now()}${safeExt}`;
+  const nodeBuf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
+
+  if (isLocalStorageDriver()) {
+    const uploadDir = path.join(process.cwd(), "uploads");
+    try {
+      await fs.mkdir(uploadDir, { recursive: true });
+      await fs.writeFile(path.join(uploadDir, storedFileName), nodeBuf);
+    } catch (err) {
+      console.error("Local protected buffer write error:", err);
+      return { error: "เกิดข้อผิดพลาดในการบันทึกไฟล์ในเครื่อง (Local Storage)" };
+    }
+  } else {
+    const { error: storageError } = await supabaseAdmin.storage
+      .from(SUBMISSIONS_BUCKET)
+      .upload(storedFileName, nodeBuf, {
+        contentType,
+        upsert: true,
+      });
+
+    if (storageError) {
+      console.error("Supabase Storage buffer upload error:", storageError);
+      return {
+        error: `เกิดข้อผิดพลาดในการบันทึกไฟล์ไปยัง Cloud Storage: ${storageError.message}`,
+      };
+    }
+
+    try {
+      const uploadDir = path.join(process.cwd(), "uploads");
+      await fs.mkdir(uploadDir, { recursive: true });
+      await fs.writeFile(path.join(uploadDir, storedFileName), nodeBuf);
+    } catch {
+      // Optional local mirror should not fail cloud upload
+    }
+  }
+
+  return {
+    filePath: `/api/files/${storedFileName}`,
+    storedFileName,
+  };
+}
+
+export async function readProtectedFileBuffer(filePathOrUrl?: string | null): Promise<Buffer | null> {
+  if (!filePathOrUrl) return null;
+  const safeFilename = path.basename(decodeURIComponent(filePathOrUrl));
+  if (
+    !safeFilename ||
+    safeFilename.includes("..") ||
+    safeFilename.includes("/") ||
+    safeFilename.includes("\\")
+  ) {
+    return null;
+  }
+
+  if (!isLocalStorageDriver()) {
+    try {
+      const { data: fileBlob, error: downloadError } = await supabaseAdmin.storage
+        .from(SUBMISSIONS_BUCKET)
+        .download(safeFilename);
+
+      if (fileBlob && !downloadError) {
+        const arrayBuffer = await fileBlob.arrayBuffer();
+        return Buffer.from(arrayBuffer);
+      }
+    } catch (err) {
+      console.warn("Supabase storage read failed, checking local fallback:", err);
+    }
+  }
+
+  const primaryPath = path.join(process.cwd(), "uploads", safeFilename);
+  const fallbackPath = path.join(process.cwd(), "public", "uploads", safeFilename);
+  try {
+    return await fs.readFile(primaryPath);
+  } catch {
+    try {
+      return await fs.readFile(fallbackPath);
+    } catch {
+      return null;
+    }
+  }
+}
+
+export async function deleteProtectedFile(filePathOrUrl?: string | null): Promise<void> {
+  if (!filePathOrUrl) return;
+  const safeFilename = path.basename(decodeURIComponent(filePathOrUrl));
+  if (!safeFilename || safeFilename.includes("..")) return;
+
+  if (!isLocalStorageDriver()) {
+    try {
+      await supabaseAdmin.storage.from(SUBMISSIONS_BUCKET).remove([safeFilename]);
+    } catch (err) {
+      console.warn("Could not delete file from Supabase Storage:", safeFilename, err);
+    }
+  }
+
+  for (const localPath of [
+    path.join(process.cwd(), "uploads", safeFilename),
+    path.join(process.cwd(), "public", "uploads", safeFilename),
+  ]) {
+    try {
+      await fs.unlink(localPath);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+        console.warn("Could not delete local file:", localPath, err);
+      }
+    }
+  }
+}
+
 export async function saveProtectedUpload(params: {
   file: File;
   prefix: string;
   allowPptx?: boolean;
+  pdfOnly?: boolean;
 }): Promise<{ filePath: string; fileName: string; fileSize: number; fileType: string } | { error: string }> {
-  const { file, prefix, allowPptx = false } = params;
+  const { file, prefix, allowPptx = false, pdfOnly = false } = params;
 
   if (!file || file.size === 0) {
     return { error: "ไม่พบไฟล์ที่อัปโหลดหรือไฟล์มีขนาดเป็น 0" };
   }
 
-  const allowedExtensions = allowPptx ? [".pdf", ".docx", ".pptx"] : [".pdf", ".docx"];
+  const allowedExtensions = pdfOnly
+    ? [".pdf"]
+    : allowPptx
+    ? [".pdf", ".docx", ".pptx"]
+    : [".pdf", ".docx"];
+
   const fileExt = path.extname(file.name).toLowerCase();
   if (!allowedExtensions.includes(fileExt)) {
     return {
-      error: allowPptx
+      error: pdfOnly
+        ? "แบบเสนอหัวข้อ ทค.1 รองรับเฉพาะไฟล์นามสกุล .pdf เท่านั้น (เพื่อใช้ลงนามอิเล็กทรอนิกส์บนระบบ)"
+        : allowPptx
         ? "อนุญาตเฉพาะไฟล์ .pdf, .docx หรือ .pptx เท่านั้น"
         : "อนุญาตเฉพาะไฟล์นามสกุล .pdf หรือ .docx เท่านั้น",
     };
@@ -34,12 +184,7 @@ export async function saveProtectedUpload(params: {
   const headerBytes = fileBuffer.subarray(0, 4);
 
   if (fileExt === ".pdf") {
-    const isPdf =
-      headerBytes[0] === 0x25 &&
-      headerBytes[1] === 0x50 &&
-      headerBytes[2] === 0x44 &&
-      headerBytes[3] === 0x46;
-    if (!isPdf) {
+    if (!isPdfBuffer(headerBytes)) {
       return { error: "เนื้อหาของไฟล์ไม่ใช่รูปแบบ PDF ที่ถูกต้อง (MIME-Type Mismatch)" };
     }
   } else if (fileExt === ".docx" || fileExt === ".pptx") {
@@ -53,9 +198,6 @@ export async function saveProtectedUpload(params: {
     }
   }
 
-  const safePrefix = prefix.replace(/[^a-zA-Z0-9_-]/g, "");
-  const storedFileName = `${safePrefix}_${Date.now()}${fileExt}`;
-
   let uploadMimeType = file.type || "application/octet-stream";
   if (fileExt === ".pdf") {
     uploadMimeType = "application/pdf";
@@ -65,39 +207,19 @@ export async function saveProtectedUpload(params: {
     uploadMimeType = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
   }
 
-  if (isLocalStorageDriver()) {
-    const uploadDir = path.join(process.cwd(), "uploads");
-    try {
-      await fs.mkdir(uploadDir, { recursive: true });
-      await fs.writeFile(path.join(uploadDir, storedFileName), fileBuffer);
-    } catch (err) {
-      console.error("Local protected upload write error:", err);
-      return { error: "เกิดข้อผิดพลาดในการบันทึกไฟล์ในเครื่อง (Local Storage)" };
-    }
-  } else {
-    const { error: storageError } = await supabaseAdmin.storage
-      .from(SUBMISSIONS_BUCKET)
-      .upload(storedFileName, fileBuffer, {
-        contentType: uploadMimeType,
-        upsert: true,
-      });
+  const saved = await saveProtectedBuffer({
+    buffer: fileBuffer,
+    prefix,
+    extension: fileExt,
+    contentType: uploadMimeType,
+  });
 
-    if (storageError) {
-      console.error("Supabase Storage protected upload error:", storageError);
-      return { error: `เกิดข้อผิดพลาดในการอัปโหลดไฟล์ไปยัง Cloud Storage: ${storageError.message}` };
-    }
-
-    try {
-      const uploadDir = path.join(process.cwd(), "uploads");
-      await fs.mkdir(uploadDir, { recursive: true });
-      await fs.writeFile(path.join(uploadDir, storedFileName), fileBuffer);
-    } catch {
-      // Optional local mirror should not fail cloud upload
-    }
+  if ("error" in saved) {
+    return saved;
   }
 
   return {
-    filePath: `/api/files/${storedFileName}`,
+    filePath: saved.filePath,
     fileName: file.name,
     fileSize: file.size,
     fileType: uploadMimeType,

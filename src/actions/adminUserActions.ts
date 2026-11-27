@@ -88,20 +88,43 @@ export async function createTeacherAction(formData: FormData) {
     return { error: `มีชื่อผู้ใช้ ${username} ในระบบแล้ว` };
   }
 
+  if (isDepartmentHead) {
+    const currentDeptHead = await prisma.user.findFirst({
+      where: { isDepartmentHead: true },
+      select: { id: true, name: true },
+    });
+    if (currentDeptHead) {
+      return {
+        error: `ไม่สามารถตั้งหัวหน้าแผนกซ้อนกันได้ ขณะนี้ ${currentDeptHead.name} ดำรงตำแหน่งหัวหน้าแผนกอยู่ กรุณาถอนตำแหน่งคนเดิมก่อน`,
+      };
+    }
+  }
+
   const hashedPassword = await hashPassword(rawPassword);
 
-  await prisma.user.create({
-    data: {
-      username,
-      password: hashedPassword,
-      name,
-      role,
-      isDepartmentHead,
-      department,
-      email,
-      expertise,
-    },
-  });
+  try {
+    await prisma.user.create({
+      data: {
+        username,
+        password: hashedPassword,
+        name,
+        role,
+        isDepartmentHead,
+        department,
+        email,
+        expertise,
+      },
+    });
+  } catch (err: unknown) {
+    const code =
+      err && typeof err === "object" && "code" in err
+        ? String((err as { code?: unknown }).code)
+        : "";
+    if (code === "P2002") {
+      return { error: "ไม่สามารถบันทึกได้ เนื่องจากมีชื่อผู้ใช้ซ้ำหรือมีหัวหน้าแผนกวิชาอยู่แล้ว" };
+    }
+    throw err;
+  }
 
   try {
     revalidateTag("demo-users");
@@ -110,25 +133,62 @@ export async function createTeacherAction(formData: FormData) {
   return { success: true };
 }
 
-export async function toggleDepartmentHeadAction(targetUserId: string) {
+export async function toggleDepartmentHeadAction(input: string | FormData) {
   const user = await getCurrentUser();
   if (!user || !isSuperAdmin(user)) {
     return { error: "เฉพาะผู้ดูแลระบบเท่านั้นที่มีสิทธิ์ปรับตำแหน่งหัวหน้าแผนกวิชา" };
   }
 
+  const targetUserId =
+    typeof input === "string"
+      ? input.trim()
+      : ((input.get("targetUserId") as string) || "").trim();
+
+  if (!targetUserId) {
+    return { error: "ไม่พบรหัสคณาจารย์ที่ต้องการปรับตำแหน่ง" };
+  }
+
   const target = await prisma.user.findUnique({
     where: { id: targetUserId },
-    select: { id: true, role: true, isDepartmentHead: true },
+    select: { id: true, name: true, role: true, isDepartmentHead: true },
   });
 
   if (!target || target.role === "STUDENT") {
     return { error: "ไม่พบข้อมูลคณาจารย์ที่ต้องการปรับตำแหน่ง" };
   }
 
-  await prisma.user.update({
-    where: { id: targetUserId },
-    data: { isDepartmentHead: !target.isDepartmentHead },
-  });
+  const nextState = !target.isDepartmentHead;
+
+  // Enforce strictly ONE Department Head at a time: must revoke current head first
+  if (nextState) {
+    const existingHead = await prisma.user.findFirst({
+      where: { isDepartmentHead: true, id: { not: target.id } },
+      select: { id: true, name: true },
+    });
+    if (existingHead) {
+      return {
+        error: `ขณะนี้ ${existingHead.name} ดำรงตำแหน่งหัวหน้าแผนกวิชาอยู่แล้ว กรุณากด "ถอนหัวหน้าแผนก" จากท่านเดิมก่อน`,
+      };
+    }
+  }
+
+  try {
+    await prisma.user.update({
+      where: { id: targetUserId },
+      data: { isDepartmentHead: nextState },
+    });
+  } catch (err: unknown) {
+    const code =
+      err && typeof err === "object" && "code" in err
+        ? String((err as { code?: unknown }).code)
+        : "";
+    if (code === "P2002") {
+      return {
+        error: "มีผู้ดำรงตำแหน่งหัวหน้าแผนกวิชาอยู่แล้ว กรุณาถอนตำแหน่งคนเดิมก่อนตั้งคนใหม่",
+      };
+    }
+    throw err;
+  }
 
   try {
     revalidateTag("demo-users");
@@ -140,13 +200,11 @@ export async function toggleDepartmentHeadAction(targetUserId: string) {
 export async function updateCourseTrackConfigAction(formData: FormData) {
   const user = await getCurrentUser();
   if (!user || !isSuperAdmin(user)) {
-    return { error: "เฉพาะผู้ดูแลระบบเท่านั้นที่มีสิทธิ์ตั้งค่าอาจารย์ประจำวิชาและโหมดนัดสอบของสาขา" };
+    return { error: "เฉพาะผู้ดูแลระบบเท่านั้นที่มีสิทธิ์ตั้งค่าอาจารย์ประจำวิชาของสาขา" };
   }
 
   const trackId = (formData.get("trackId") as string)?.trim();
   const instructorId = (formData.get("instructorId") as string)?.trim() || null;
-  const defenseSchedulingMode =
-    ((formData.get("defenseSchedulingMode") as string) || "STUDENT_BOOKING").trim();
 
   if (!trackId) {
     return { error: "ไม่พบข้อมูลสาขางาน (CourseTrack)" };
@@ -189,8 +247,7 @@ export async function updateCourseTrackConfigAction(formData: FormData) {
     where: { id: trackId },
     data: {
       instructorId,
-      defenseSchedulingMode:
-        defenseSchedulingMode === "INSTRUCTOR_FIRST" ? "INSTRUCTOR_FIRST" : "STUDENT_BOOKING",
+      defenseSchedulingMode: "STUDENT_BOOKING",
     },
   });
 

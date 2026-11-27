@@ -14,17 +14,11 @@ export async function updateTrackScheduleAction(formData: FormData) {
 
   const trackId = (formData.get("trackId") as string)?.trim();
   const startDateStr = (formData.get("startDate") as string)?.trim();
-  const defenseSchedulingMode =
-    (formData.get("defenseSchedulingMode") as string)?.trim() || "INSTRUCTOR_FIRST";
   const academicYear = (formData.get("academicYear") as string)?.trim();
   const semesterRaw = formData.get("semester") as string | null;
 
   if (!trackId || !startDateStr) {
     return { error: "กรุณาระบุสาขา/ระดับและวันเริ่มต้นภาคเรียนให้ครบถ้วน" };
-  }
-
-  if (!["INSTRUCTOR_FIRST", "STUDENT_BOOKING"].includes(defenseSchedulingMode)) {
-    return { error: "รูปแบบการนัดสอบไม่ถูกต้อง" };
   }
 
   const track = await prisma.courseTrack.findUnique({
@@ -43,34 +37,33 @@ export async function updateTrackScheduleAction(formData: FormData) {
 
   const startDate = new Date(startDateStr);
 
-  // Only Admin can edit term-wide academicYear/semester labels
-  if (isSuperAdmin(user) && academicYear && semesterRaw) {
-    const semester = parseInt(semesterRaw, 10);
-    if (!Number.isNaN(semester) && semester > 0) {
-      await prisma.academicTerm.update({
-        where: { id: track.termId },
-        data: { academicYear, semester },
-      });
+  // Run term update, track update, and all 15-18 weekly schedule upserts in 1 atomic transaction (uses 1 DB connection)
+  await prisma.$transaction(async (tx) => {
+    // Only Admin can edit term-wide academicYear/semester labels
+    if (isSuperAdmin(user) && academicYear && semesterRaw) {
+      const semester = parseInt(semesterRaw, 10);
+      if (!Number.isNaN(semester) && semester > 0) {
+        await tx.academicTerm.update({
+          where: { id: track.termId },
+          data: { academicYear, semester },
+        });
+      }
     }
-  }
 
-  await prisma.courseTrack.update({
-    where: { id: trackId },
-    data: {
-      startDate,
-      defenseSchedulingMode,
-    },
-  });
+    await tx.courseTrack.update({
+      where: { id: trackId },
+      data: {
+        startDate,
+        defenseSchedulingMode: "STUDENT_BOOKING",
+      },
+    });
 
-  // Recalculate 1..totalWeeks (18 for PVC, 15 for PVS)
-  const schedulePromises = [];
-  for (let i = 1; i <= track.totalWeeks; i++) {
-    const start = addDays(startDate, (i - 1) * 7);
-    const end = addDays(start, 6);
-    end.setHours(23, 59, 59, 999);
+    for (let i = 1; i <= track.totalWeeks; i++) {
+      const start = addDays(startDate, (i - 1) * 7);
+      const end = addDays(start, 6);
+      end.setHours(23, 59, 59, 999);
 
-    schedulePromises.push(
-      prisma.weeklyTk2Schedule.upsert({
+      await tx.weeklyTk2Schedule.upsert({
         where: {
           trackId_weekNumber: {
             trackId,
@@ -85,10 +78,9 @@ export async function updateTrackScheduleAction(formData: FormData) {
           startDate: start,
           endDate: end,
         },
-      })
-    );
-  }
-  await Promise.all(schedulePromises);
+      });
+    }
+  });
 
   revalidatePath("/", "layout");
   return { success: true };
@@ -133,9 +125,5 @@ export async function extendWeekDeadlineAction(formData: FormData) {
 
   revalidatePath("/", "layout");
   return { success: true };
-}
-
-export async function updateSemesterStartDateAction(formData: FormData) {
-  return updateTrackScheduleAction(formData);
 }
 

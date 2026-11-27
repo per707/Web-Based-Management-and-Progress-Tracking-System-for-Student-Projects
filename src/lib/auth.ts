@@ -35,7 +35,23 @@ export const getCurrentUser = cache(async () => {
 
   const user = await prisma.user.findUnique({
     where: { id: activeUserId },
-    include: {
+    select: {
+      id: true,
+      username: true,
+      name: true,
+      role: true,
+      email: true,
+      department: true,
+      studentCode: true,
+      expertise: true,
+      bio: true,
+      savedSignatureUrl: true,
+      isDepartmentHead: true,
+      isAdmin: true,
+      programLevel: true,
+      majorCode: true,
+      createdAt: true,
+      updatedAt: true,
       groupMemberships: {
         where: { status: "ACCEPTED" },
         include: {

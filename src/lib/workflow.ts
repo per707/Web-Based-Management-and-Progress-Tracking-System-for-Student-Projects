@@ -1,4 +1,4 @@
-import { DeliverableTask, ProjectGroup, Submission, TopicDefense } from "@prisma/client";
+import { DeliverableTask, ProjectGroup, TopicDefense } from "@prisma/client";
 
 export type TaskStatusInfo = {
   isUnlocked: boolean;

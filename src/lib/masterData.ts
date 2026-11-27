@@ -21,7 +21,7 @@ async function queryTaskCategories() {
 
 const _cachedTaskCategories = unstable_cache(
   queryTaskCategories,
-  ["task-categories-master-v2"],
+  ["task-categories-master-v3"],
   {
     revalidate: 3600, // 1 hour in production
     tags: ["master-tasks"],

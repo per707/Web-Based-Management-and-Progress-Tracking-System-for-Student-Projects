@@ -22,7 +22,7 @@ export async function GET(
   const { filename } = await params;
   const decodedFilename = decodeURIComponent(filename);
 
-  // Path Traversal Security Guard: Prevent directory traversal exploits (e.g. ../../.env)
+  // Path Traversal Security Guard
   const safeFilename = path.basename(decodedFilename);
   if (
     !safeFilename ||
@@ -37,9 +37,13 @@ export async function GET(
     });
   }
 
-  // 2. Database Lookup: find which project group owns this submission OR topicDefense document
+  // 2. Database Lookup: check saved personal signature, submission, OR topicDefense document
   const safePath = `/api/files/${safeFilename}`;
-  const [submission, defenseRecord] = await Promise.all([
+  const [signatureOwner, submission, defenseRecord] = await Promise.all([
+    prisma.user.findFirst({
+      where: { savedSignatureUrl: safePath },
+      select: { id: true },
+    }),
     prisma.submission.findFirst({
       where: {
         OR: [
@@ -65,6 +69,7 @@ export async function GET(
       where: {
         OR: [
           { tk1FileUrl: safePath },
+          { tk1SignedBackupUrl: safePath },
           { presentationUrl: safePath },
           { conditionFile: safePath },
         ],
@@ -84,43 +89,49 @@ export async function GET(
     }),
   ]);
 
-  // 3. Authorization Check (Role-Based Access Control)
-  const ownedGroup = submission?.group || defenseRecord?.group;
-  if (ownedGroup) {
-    const isStudentInGroup = ownedGroup.members.some(
-      (m: any) => m.userId === user.id
-    );
-    const isAdvisorOfGroup = ownedGroup.advisorId === user.id;
-    const isInvitedExpert = defenseRecord?.expertId === user.id;
-    const isTrackInstructor = ownedGroup.track?.instructorId === user.id;
-    const isHeadOrAdmin = isDepartmentHeadUser(user) || isSuperAdmin(user);
-
-    if (
-      !isStudentInGroup &&
-      !isAdvisorOfGroup &&
-      !isInvitedExpert &&
-      !isTrackInstructor &&
-      !isHeadOrAdmin
-    ) {
-      return new NextResponse(
-        "Forbidden: ท่านไม่มีสิทธิ์เข้าถึงหรือดาวน์โหลดเอกสารของกลุ่มโครงงานนี้",
-        {
-          status: 403,
-          headers: { "Content-Type": "text/plain; charset=utf-8" },
-        }
-      );
-    }
-  } else {
-    // If not in DB, only instructors or admins can access legacy/sample files
-    if (user.role !== "INSTRUCTOR" && !isSuperAdmin(user) && user.role !== "ADVISOR") {
-      return new NextResponse("Forbidden: ไม่พบสิทธิ์ในการเข้าถึงไฟล์นี้", {
+  // 3. Authorization Check
+  if (safeFilename.startsWith("sig_") || signatureOwner) {
+    if (!signatureOwner || (signatureOwner.id !== user.id && !isSuperAdmin(user))) {
+      return new NextResponse("Forbidden: ไม่สามารถเข้าถึงรูปลายเซ็นส่วนตัวของผู้อื่นได้", {
         status: 403,
         headers: { "Content-Type": "text/plain; charset=utf-8" },
       });
     }
+  } else {
+    const ownedGroup = submission?.group || defenseRecord?.group;
+    if (ownedGroup) {
+      const isStudentInGroup = ownedGroup.members.some((m: any) => m.userId === user.id);
+      const isAdvisorOfGroup = ownedGroup.advisorId === user.id;
+      const isInvitedExpert = defenseRecord?.expertId === user.id;
+      const isTrackInstructor = ownedGroup.track?.instructorId === user.id;
+      const isHeadOrAdmin = isDepartmentHeadUser(user) || isSuperAdmin(user);
+
+      if (
+        !isStudentInGroup &&
+        !isAdvisorOfGroup &&
+        !isInvitedExpert &&
+        !isTrackInstructor &&
+        !isHeadOrAdmin
+      ) {
+        return new NextResponse(
+          "Forbidden: ท่านไม่มีสิทธิ์เข้าถึงหรือดาวน์โหลดเอกสารของกลุ่มโครงงานนี้",
+          {
+            status: 403,
+            headers: { "Content-Type": "text/plain; charset=utf-8" },
+          }
+        );
+      }
+    } else {
+      if (user.role !== "INSTRUCTOR" && !isSuperAdmin(user) && user.role !== "ADVISOR") {
+        return new NextResponse("Forbidden: ไม่พบสิทธิ์ในการเข้าถึงไฟล์นี้", {
+          status: 403,
+          headers: { "Content-Type": "text/plain; charset=utf-8" },
+        });
+      }
+    }
   }
 
-  // 4. File Resolution: Look in Supabase Cloud Storage unless running on local storage driver
+  // 4. File Resolution
   let fileBuffer: Buffer | null = null;
 
   if (!isLocalStorageDriver()) {
@@ -138,7 +149,6 @@ export async function GET(
     }
   }
 
-  // Fallback to local storage (uploads/ or public/uploads) for legacy compatibility
   if (!fileBuffer) {
     const primaryPath = path.join(process.cwd(), "uploads", safeFilename);
     const fallbackPath = path.join(process.cwd(), "public", "uploads", safeFilename);
@@ -157,7 +167,7 @@ export async function GET(
     }
   }
 
-  // 5. Stream file with strict caching and content headers
+  // 5. Stream file
   try {
     const ext = path.extname(safeFilename).toLowerCase();
 
@@ -177,6 +187,8 @@ export async function GET(
       contentType = "image/jpeg";
     }
 
+    const downloadRequested = request.nextUrl.searchParams.get("download") === "1";
+    const disposition = downloadRequested ? "attachment" : "inline";
     const safeDisplayName = encodeURIComponent(
       submission?.fileName || defenseRecord?.tk1FileName || decodedFilename
     );
@@ -185,17 +197,16 @@ export async function GET(
       status: 200,
       headers: {
         "Content-Type": contentType,
-        "Content-Disposition": `inline; filename="${safeDisplayName}"; filename*=UTF-8''${safeDisplayName}`,
+        "Content-Disposition": `${disposition}; filename="${safeDisplayName}"; filename*=UTF-8''${safeDisplayName}`,
         "Cache-Control": "private, no-cache, no-store, must-revalidate",
         "Pragma": "no-cache",
         "Expires": "0",
       },
     });
-  } catch (error) {
+  } catch {
     return new NextResponse("Internal Server Error: ไม่สามารถอ่านไฟล์ได้", {
       status: 500,
       headers: { "Content-Type": "text/plain; charset=utf-8" },
     });
   }
 }
-

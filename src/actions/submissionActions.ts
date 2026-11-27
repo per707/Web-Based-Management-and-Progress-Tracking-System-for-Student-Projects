@@ -159,9 +159,14 @@ export async function submitDeliverableAction(formData: FormData) {
     if (existing.status === "APPROVED") {
       return { error: "งานนี้ได้รับการอนุมัติผ่านสมบูรณ์แล้ว ไม่สามารถส่งไฟล์ทับได้" };
     }
-    if (existing.status === "SUBMITTED_TIER1" || existing.status === "SUBMITTED_TIER2") {
+    if (existing.status === "SUBMITTED_TIER1") {
       return {
-        error: "งานนี้อยู่ในคิวรอตรวจของอาจารย์แล้ว หากต้องการแก้ไขหรือเปลี่ยนไฟล์ใหม่ กรุณากดยกเลิกการส่ง (Unsubmit / Recall) ก่อน จึงจะสามารถส่งไฟล์ใหม่ได้",
+        error: "งานนี้อยู่ในคิวรออาจารย์ที่ปรึกษาพิจารณา หากต้องการเปลี่ยนไฟล์ใหม่ กรุณากดยกเลิกการส่งก่อน",
+      };
+    }
+    if (existing.status === "SUBMITTED_TIER2") {
+      return {
+        error: "งานนี้ผ่านการพิจารณาจากอาจารย์ที่ปรึกษาแล้ว และกำลังรออาจารย์ประจำวิชาอนุมัติ ไม่สามารถส่งไฟล์ทับได้",
       };
     }
   }
@@ -308,18 +313,28 @@ export async function unsubmitDeliverableAction(submissionId: string) {
       return { error: "เฉพาะสมาชิกในกลุ่มเท่านั้นที่สามารถยกเลิกการส่งได้" };
     }
 
-    // Allowed to unsubmit only if pending in review queue and not yet evaluated
-    if (submission.status !== "SUBMITTED_TIER1" && submission.status !== "SUBMITTED_TIER2") {
-      return { error: "สามารถยกเลิกการส่งได้เฉพาะงานที่อยู่ในคิวรอตรวจของอาจารย์เท่านั้น" };
+    // Allowed to unsubmit only while still waiting for Advisor (Tier 1) before first evaluation
+    if (submission.status !== "SUBMITTED_TIER1") {
+      if (submission.status === "SUBMITTED_TIER2") {
+        return {
+          error: "ไม่สามารถยกเลิกการส่งได้ เนื่องจากอาจารย์ที่ปรึกษาได้พิจารณาเห็นชอบและส่งต่อให้อาจารย์ประจำวิชาแล้ว",
+        };
+      }
+      return {
+        error: "สามารถยกเลิกการส่งได้เฉพาะงานที่กำลังรออาจารย์ที่ปรึกษาพิจารณาเท่านั้น",
+      };
     }
 
-    // Revert status to DRAFT and drop from reviewer queues immediately
-    await tx.submission.update({
-      where: { id: submissionId },
-      data: {
-        status: "DRAFT",
-      },
+    // Revert status atomically only if still SUBMITTED_TIER1
+    const updated = await tx.submission.updateMany({
+      where: { id: submissionId, status: "SUBMITTED_TIER1" },
+      data: { status: "DRAFT" },
     });
+    if (updated.count === 0) {
+      return {
+        error: "ไม่สามารถยกเลิกการส่งได้ เนื่องจากอาจารย์ได้พิจารณาเอกสารไปแล้ว",
+      };
+    }
 
     return { success: true };
   });
@@ -404,13 +419,19 @@ export async function reviewSubmissionAction(params: {
       }
     }
 
-    // Update submission status atomically
-    await tx.submission.update({
-      where: { id: submissionId },
+    // Update submission status atomically (guard against concurrent review/unsubmit)
+    const expectedStatus = tier === 1 ? "SUBMITTED_TIER1" : "SUBMITTED_TIER2";
+    const updated = await tx.submission.updateMany({
+      where: { id: submissionId, status: expectedStatus },
       data: { status: newStatus },
     });
+    if (updated.count === 0) {
+      return {
+        error: "งานนี้ถูกตรวจหรือยกเลิกการส่งไปแล้ว กรุณารีเฟรชหน้าจอ",
+      };
+    }
 
-    // Record Sticky Feedback
+    // Record Feedback only after winning the atomic status transition
     await tx.feedback.create({
       data: {
         submissionId,
@@ -432,7 +453,6 @@ export async function reviewSubmissionAction(params: {
 
   // Send notifications to group members
   const taskTitle = submission.task?.title || "ชิ้นงาน";
-  const projectCode = submission.group?.projectCode || "";
 
   let notifTitle = "";
   let notifMsg = "";
@@ -462,76 +482,6 @@ export async function reviewSubmissionAction(params: {
         userId: m.userId,
         title: notifTitle,
         message: notifMsg,
-        link: submission.weekNumber > 0 ? "/tk2" : `/chapters/${submission.task?.code}`,
-      })),
-    });
-  }
-
-  revalidatePath("/", "layout");
-  return { success: true };
-}
-
-export async function undoAdvisorApprovalAction(submissionId: string) {
-  const user = await getCurrentUser();
-  if (!user) return { error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" };
-
-  const txResult = await prisma.$transaction(async (tx) => {
-    const submission = await tx.submission.findUnique({
-      where: { id: submissionId },
-      include: {
-        group: { include: { members: true } },
-        task: true,
-      },
-    });
-
-    if (!submission) return { error: "ไม่พบงานที่ต้องการถอนผลการอนุมัติ" };
-
-    const isAdvisor = submission.group.advisorId === user.id;
-    if (!isAdvisor && user.role !== "ADMIN") {
-      return { error: "เฉพาะอาจารย์ที่ปรึกษาประจำกลุ่มเท่านั้นที่มีสิทธิ์ยกเลิกการเห็นชอบ" };
-    }
-
-    // Can only undo if it's currently waiting at Tier 2 (not yet reviewed by course instructor)
-    if (submission.status !== "SUBMITTED_TIER2") {
-      return {
-        error: "ไม่สามารถยกเลิกการเห็นชอบได้ เนื่องจากเอกสารไม่ได้อยู่ในรายการรออนุมัติของอาจารย์ประจำวิชา หรือได้รับการอนุมัติไปแล้ว",
-      };
-    }
-
-    // Revert status back to SUBMITTED_TIER1 atomically
-    await tx.submission.update({
-      where: { id: submissionId },
-      data: { status: "SUBMITTED_TIER1" },
-    });
-
-    // Record an audit note feedback
-    await tx.feedback.create({
-      data: {
-        submissionId,
-        reviewerId: user.id,
-        reviewerTier: 1,
-        action: "UNDO_APPROVAL",
-        comment: "อาจารย์ที่ปรึกษาได้ทำการยกเลิกการส่งต่อ (ดึงเอกสารกลับมาพิจารณาทบทวนใหม่)",
-      },
-    });
-
-    return { success: true, submission };
-  });
-
-  if (txResult.error || !txResult.submission) {
-    return { error: txResult.error || "เกิดข้อผิดพลาดในการยกเลิกการเห็นชอบ" };
-  }
-
-  const { submission } = txResult;
-
-  // Notify group members that work was pulled back to Tier 1 for re-review
-  if (submission?.group?.members?.length) {
-    const taskTitle = submission.task?.title || "เอกสารโครงงาน";
-    await prisma.notification.createMany({
-      data: submission.group.members.map((m: any) => ({
-        userId: m.userId,
-        title: `อาจารย์ที่ปรึกษาดึงเอกสารกลับมาพิจารณาใหม่: ${taskTitle}`,
-        message: `อาจารย์ที่ปรึกษา (${user.name}) ได้ทำการยกเลิกการส่งต่อเพื่อดึงเอกสารกลับมาพิจารณาทบทวนใหม่อีกครั้ง`,
         link: submission.weekNumber > 0 ? "/tk2" : `/chapters/${submission.task?.code}`,
       })),
     });

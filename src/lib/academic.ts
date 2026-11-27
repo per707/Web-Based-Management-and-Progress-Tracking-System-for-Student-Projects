@@ -90,7 +90,17 @@ export async function getEligibleAdvisorsAndExperts() {
       isAdmin: false,
       ...(excludeIds.length > 0 ? { id: { notIn: excludeIds } } : {}),
     },
-    include: {
+    select: {
+      id: true,
+      username: true,
+      name: true,
+      role: true,
+      email: true,
+      department: true,
+      expertise: true,
+      bio: true,
+      isDepartmentHead: true,
+      isAdmin: true,
       advisedGroups: {
         where: { isLocked: true },
         select: {

@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { getCurrentUser } from "@/lib/auth";
-import { isDepartmentHeadUser, isSuperAdmin } from "@/lib/permissions";
+import { isSuperAdmin } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 
 export async function createAnnouncementAction(formData: FormData) {
@@ -102,81 +102,6 @@ export async function deleteAnnouncementAction(id: string) {
   }
 
   await prisma.announcement.delete({
-    where: { id },
-  });
-
-  revalidatePath("/", "layout");
-  return { success: true };
-}
-
-export async function createGeneralExamScheduleAction(formData: FormData) {
-  const user = await getCurrentUser();
-  if (
-    !user ||
-    (user.role !== "INSTRUCTOR" && !isSuperAdmin(user) && !isDepartmentHeadUser(user))
-  ) {
-    return {
-      error: "เฉพาะอาจารย์ประจำวิชา หัวหน้าแผนก หรือผู้ดูแลระบบเท่านั้นที่มีสิทธิ์ประกาศกำหนดการสอบ",
-    };
-  }
-
-  const title = (formData.get("title") as string)?.trim();
-  const examType = (formData.get("examType") as string) || "TOPIC_DEFENSE";
-  const examDateStr = formData.get("examDate") as string;
-  const location = (formData.get("location") as string)?.trim() || "ห้องบรรยายรวม";
-  const description = (formData.get("description") as string)?.trim() || null;
-
-  if (!title || !examDateStr) {
-    return { error: "กรุณากรอกข้อมูลการสอบให้ครบถ้วน" };
-  }
-
-  await prisma.examSchedule.create({
-    data: {
-      title,
-      examType,
-      examDate: new Date(examDateStr),
-      location,
-      description,
-    },
-  });
-
-  // Broadcast notification for new exam schedule to students
-  const targetUsersForExam = await prisma.user.findMany({
-    where: {
-      role: "STUDENT",
-    },
-    select: { id: true },
-  });
-
-  if (targetUsersForExam.length > 0) {
-    const formattedDate = new Date(examDateStr).toLocaleString("th-TH", {
-      dateStyle: "medium",
-      timeStyle: "short",
-    });
-    await prisma.notification.createMany({
-      data: targetUsersForExam.map((u) => ({
-        userId: u.id,
-        title: `📅 มีการกำหนดการสอบใหม่: ${title}`,
-        message: `วันเวลาสอบ: ${formattedDate} ณ ${location}`,
-        link: "/exam-schedule",
-      })),
-    });
-  }
-
-  revalidatePath("/", "layout");
-  return { success: true };
-}
-
-export async function deleteGeneralExamScheduleAction(id: string) {
-  const user = await getCurrentUser();
-  if (
-    !user ||
-    (user.role !== "INSTRUCTOR" && !isSuperAdmin(user) && !isDepartmentHeadUser(user))
-  ) {
-    return { error: "ไม่มีสิทธิ์ลบกำหนดการสอบ" };
-  }
-
-  await prisma.examSchedule.delete({
     where: { id },
   });
 

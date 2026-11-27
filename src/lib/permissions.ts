@@ -11,11 +11,6 @@ export const MAJOR_LABELS: Record<string, string> = {
   PVS_TECH: "เทคโนโลยีคอมพิวเตอร์",
 };
 
-export const SCHEDULING_MODE_LABELS: Record<string, string> = {
-  INSTRUCTOR_FIRST: "อาจารย์ประจำวิชานัดสอบรอบปกติ (ไม่ทัน/ไม่ผ่าน ให้นักศึกษานัดใหม่)",
-  STUDENT_BOOKING: "ให้นักศึกษาประสานเชิญผู้เชี่ยวชาญและขอนัดสอบเอง",
-};
-
 export function getProgramLevelLabel(level?: string | null): string {
   if (!level) return "";
   return PROGRAM_LEVEL_LABELS[level] || level;
