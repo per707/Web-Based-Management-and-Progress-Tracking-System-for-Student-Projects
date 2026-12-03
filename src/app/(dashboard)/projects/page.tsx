@@ -1,5 +1,8 @@
 import { getCurrentUser } from "@/lib/auth";
-import { getEligibleAdvisorsAndExperts } from "@/lib/academic";
+import {
+  enrichProjectsWithSubmissionCounts,
+  getEligibleAdvisorsAndExperts,
+} from "@/lib/academic";
 import { isSuperAdmin } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { redirect } from "next/navigation";
@@ -26,7 +29,7 @@ export default async function ProjectsDirectoryPage() {
   let advisorsList: { id: string; name: string }[] = [];
 
   if (user.role === "ADVISOR") {
-    projects = await prisma.projectGroup.findMany({
+    const rawProjects = await prisma.projectGroup.findMany({
       where: {
         advisorId: user.id,
         isLocked: true,
@@ -40,25 +43,20 @@ export default async function ProjectsDirectoryPage() {
         advisor: { select: { id: true, name: true } },
         track: { select: { id: true, code: true, level: true, majorName: true, totalWeeks: true } },
         members: {
+          where: { status: "ACCEPTED" },
           select: {
             user: { select: { name: true, studentCode: true, username: true } },
           },
         },
         topicDefense: { select: { status: true } },
-        submissions: {
-          select: {
-            status: true,
-            weekNumber: true,
-            task: { select: { code: true } },
-          },
-        },
       },
       orderBy: { createdAt: "desc" },
     });
+    projects = await enrichProjectsWithSubmissionCounts(rawProjects);
   } else {
     const canViewAll = isSuperAdmin(user);
     // Instructor (strictly scoped to their own taught tracks; Dept Head uses dedicated /dept-head/projects)
-    [projects, advisorsList] = await Promise.all([
+    const [rawProjects, eligibleTeachers] = await Promise.all([
       prisma.projectGroup.findMany({
         where: !canViewAll && user.role === "INSTRUCTOR" ? { track: { instructorId: user.id } } : undefined,
         select: {
@@ -70,23 +68,19 @@ export default async function ProjectsDirectoryPage() {
           advisor: { select: { id: true, name: true } },
           track: { select: { id: true, code: true, level: true, majorName: true, totalWeeks: true } },
           members: {
+            where: { status: "ACCEPTED" },
             select: {
               user: { select: { name: true, studentCode: true, username: true } },
             },
           },
           topicDefense: { select: { status: true } },
-          submissions: {
-            select: {
-              status: true,
-              weekNumber: true,
-              task: { select: { code: true } },
-            },
-          },
         },
         orderBy: { projectCode: "asc" },
       }),
       getEligibleAdvisorsAndExperts().then((rows) => rows.map((r) => ({ id: r.id, name: r.name }))),
     ]);
+    advisorsList = eligibleTeachers;
+    projects = await enrichProjectsWithSubmissionCounts(rawProjects);
   }
 
   return (

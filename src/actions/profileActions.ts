@@ -1,11 +1,11 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { getCurrentUser } from "@/lib/auth";
+import { getSessionUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 
 export async function updateAdvisorProfileAction(formData: FormData) {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user || user.role !== "ADVISOR") {
     return { error: "เฉพาะอาจารย์ผู้เชี่ยวชาญเท่านั้นที่มีสิทธิ์แก้ไขโปรไฟล์นี้" };
   }

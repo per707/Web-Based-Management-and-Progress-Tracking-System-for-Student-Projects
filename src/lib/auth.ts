@@ -8,12 +8,26 @@ import {
   verifySessionToken,
 } from "./session";
 
-/**
- * Deduplicated per-request getCurrentUser
- * Using React.cache ensures that within a single render pass (layout + page + components),
- * the heavy database query across the network to Singapore is only executed ONCE.
- */
-export const getCurrentUser = cache(async () => {
+const USER_BASE_SELECT = {
+  id: true,
+  username: true,
+  name: true,
+  role: true,
+  email: true,
+  department: true,
+  studentCode: true,
+  expertise: true,
+  bio: true,
+  savedSignatureUrl: true,
+  isDepartmentHead: true,
+  isAdmin: true,
+  programLevel: true,
+  majorCode: true,
+  createdAt: true,
+  updatedAt: true,
+} as const;
+
+async function resolveActiveUserIdFromCookies(): Promise<string | null> {
   const cookieStore = await cookies();
 
   // 1. Verify cryptographically signed session token
@@ -28,129 +42,147 @@ export const getCurrentUser = cache(async () => {
     }
   }
 
-  // 3. Return null if unauthenticated (strictly enforces route protection)
+  return activeUserId || null;
+}
+
+/**
+ * Lightweight per-request user lookup without heavy nested group/track joins.
+ * Use this in actions and API routes that only need the authenticated user's identity and role flags.
+ */
+export const getSessionUser = cache(async () => {
+  const activeUserId = await resolveActiveUserIdFromCookies();
   if (!activeUserId) {
     return null;
   }
 
-  const user = await prisma.user.findUnique({
+  return prisma.user.findUnique({
     where: { id: activeUserId },
-    select: {
-      id: true,
-      username: true,
-      name: true,
-      role: true,
-      email: true,
-      department: true,
-      studentCode: true,
-      expertise: true,
-      bio: true,
-      savedSignatureUrl: true,
-      isDepartmentHead: true,
-      isAdmin: true,
-      programLevel: true,
-      majorCode: true,
-      createdAt: true,
-      updatedAt: true,
-      groupMemberships: {
-        where: { status: "ACCEPTED" },
-        include: {
-          group: {
-            include: {
-              advisor: {
-                select: {
-                  id: true,
-                  name: true,
-                  role: true,
-                  email: true,
-                  department: true,
-                  expertise: true,
-                  bio: true,
-                },
-              },
-              members: {
-                include: {
-                  user: {
-                    select: {
-                      id: true,
-                      name: true,
-                      role: true,
-                      studentCode: true,
-                      programLevel: true,
-                      majorCode: true,
-                      email: true,
-                      department: true,
-                    },
-                  },
-                },
-              },
-              topicDefense: {
-                include: {
-                  expert: {
-                    select: {
-                      id: true,
-                      name: true,
-                      email: true,
-                      expertise: true,
-                    },
-                  },
-                },
-              },
-              track: {
-                include: {
-                  term: true,
-                  instructor: {
-                    select: {
-                      id: true,
-                      name: true,
-                      email: true,
-                      isDepartmentHead: true,
-                    },
-                  },
-                },
-              },
-            },
-          },
-        },
-      },
-      advisedGroups: {
-        where: { isLocked: true },
-        include: {
-          members: {
-            include: {
-              user: {
-                select: {
-                  id: true,
-                  name: true,
-                  role: true,
-                  studentCode: true,
-                  email: true,
-                  department: true,
-                },
-              },
-            },
-          },
-          topicDefense: true,
-          track: {
-            include: {
-              term: true,
-            },
-          },
-        },
-      },
-      instructedTracks: {
-        where: { term: { isActive: true } },
-        include: { term: true },
-      },
-    },
+    select: USER_BASE_SELECT,
   });
+});
 
-  return user;
+/**
+ * Deduplicated per-request getCurrentUser
+ * Using React.cache ensures that within a single render pass (layout + page + components),
+ * role-scoped relations are queried at most once per request.
+ */
+export const getCurrentUser = cache(async () => {
+  const baseUser = await getSessionUser();
+  if (!baseUser) {
+    return null;
+  }
+
+  const [groupMemberships, advisedGroups, instructedTracks] = await Promise.all([
+    baseUser.role === "STUDENT"
+      ? prisma.groupMember.findMany({
+          where: { userId: baseUser.id, status: "ACCEPTED" },
+          include: {
+            group: {
+              include: {
+                advisor: {
+                  select: {
+                    id: true,
+                    name: true,
+                    role: true,
+                    email: true,
+                    department: true,
+                    expertise: true,
+                    bio: true,
+                  },
+                },
+                members: {
+                  include: {
+                    user: {
+                      select: {
+                        id: true,
+                        name: true,
+                        role: true,
+                        studentCode: true,
+                        programLevel: true,
+                        majorCode: true,
+                        email: true,
+                        department: true,
+                      },
+                    },
+                  },
+                },
+                topicDefense: {
+                  include: {
+                    expert: {
+                      select: {
+                        id: true,
+                        name: true,
+                        email: true,
+                        expertise: true,
+                      },
+                    },
+                  },
+                },
+                track: {
+                  include: {
+                    term: true,
+                    instructor: {
+                      select: {
+                        id: true,
+                        name: true,
+                        email: true,
+                        isDepartmentHead: true,
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        })
+      : Promise.resolve([]),
+    baseUser.role === "ADVISOR"
+      ? prisma.projectGroup.findMany({
+          where: { advisorId: baseUser.id, isLocked: true },
+          include: {
+            members: {
+              include: {
+                user: {
+                  select: {
+                    id: true,
+                    name: true,
+                    role: true,
+                    studentCode: true,
+                    email: true,
+                    department: true,
+                  },
+                },
+              },
+            },
+            topicDefense: true,
+            track: {
+              include: {
+                term: true,
+              },
+            },
+          },
+        })
+      : Promise.resolve([]),
+    baseUser.role === "INSTRUCTOR"
+      ? prisma.courseTrack.findMany({
+          where: { instructorId: baseUser.id, term: { isActive: true } },
+          include: { term: true },
+        })
+      : Promise.resolve([]),
+  ]);
+
+  return {
+    ...baseUser,
+    groupMemberships,
+    advisedGroups,
+    instructedTracks,
+  };
 });
 
 export function isDemoAuthEnabled(): boolean {
   if (process.env.ENABLE_DEMO_AUTH === "false") return false;
-  return true;
+  if (process.env.ENABLE_DEMO_AUTH === "true") return true;
+  return process.env.NODE_ENV !== "production";
 }
 
 async function queryDemoUsers() {
@@ -175,6 +207,7 @@ async function queryDemoUsers() {
       },
     },
     orderBy: [{ role: "asc" }, { username: "asc" }],
+    take: 60,
   });
 }
 

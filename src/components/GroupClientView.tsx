@@ -1708,7 +1708,8 @@ export function GroupClientView({
                           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                             {filteredAdvisors.map((adv) => {
                               const advisedList = adv.advisedGroups || [];
-                              const advisedCount = advisedList.length;
+                              const advisedCount =
+                                adv._count?.advisedGroups ?? advisedList.length;
                               const isCurrentAdvisor = group?.advisorId === adv.id;
                               const isPendingThis = isCurrentAdvisor && isPendingAdvisor;
                               const tags = String(adv.expertise || "")
@@ -1775,7 +1776,7 @@ export function GroupClientView({
                                       </p>
                                     </div>
 
-                                    {advisedCount > 0 && (
+                                    {advisedList.length > 0 && (
                                       <div className="space-y-1 text-xs">
                                         <span className="font-semibold text-ink-muted block">
                                           โครงงานในความดูแลปัจจุบัน ({advisedCount}):

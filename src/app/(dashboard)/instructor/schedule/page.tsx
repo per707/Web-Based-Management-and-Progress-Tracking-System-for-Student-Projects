@@ -4,8 +4,30 @@ import { getProgramLevelLabel, isSuperAdmin } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { updateTrackScheduleAction, extendWeekDeadlineAction } from "@/actions/scheduleActions";
 import { Calendar, Clock } from "lucide-react";
-import { isWithinInterval, isPast } from "date-fns";
 import Link from "next/link";
+
+const TH_DATE_FMT = new Intl.DateTimeFormat("th-TH", {
+  timeZone: "Asia/Bangkok",
+  year: "numeric",
+  month: "numeric",
+  day: "numeric",
+});
+
+const TH_DATETIME_FMT = new Intl.DateTimeFormat("th-TH", {
+  timeZone: "Asia/Bangkok",
+  year: "numeric",
+  month: "numeric",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+const BANGKOK_ISO_DATE_FMT = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Bangkok",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
 
 export default async function ScheduleManagementPage({
   searchParams,
@@ -43,10 +65,10 @@ export default async function ScheduleManagementPage({
   });
 
   const defaultDateStr = selectedTrack.startDate
-    ? new Date(selectedTrack.startDate).toISOString().split("T")[0]
-    : new Date().toISOString().split("T")[0];
+    ? BANGKOK_ISO_DATE_FMT.format(new Date(selectedTrack.startDate))
+    : BANGKOK_ISO_DATE_FMT.format(new Date());
 
-  const now = new Date();
+  const nowMs = Date.now();
 
   return (
     <div className="space-y-6">
@@ -183,10 +205,10 @@ export default async function ScheduleManagementPage({
             </thead>
             <tbody className="divide-y divide-slate-100">
               {schedules.map((s) => {
-                const start = new Date(s.startDate);
-                const end = new Date(s.endDate);
-                const isCurrent = isWithinInterval(now, { start, end });
-                const isPastWeek = isPast(end);
+                const startMs = new Date(s.startDate).getTime();
+                const endMs = new Date(s.endDate).getTime();
+                const isCurrent = nowMs >= startMs && nowMs <= endMs;
+                const isPastWeek = nowMs > endMs;
 
                 return (
                   <tr
@@ -203,7 +225,7 @@ export default async function ScheduleManagementPage({
                     <td className="p-3">
                       {isCurrent ? (
                         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
-                          🔥 สัปดาห์ปัจจุบัน
+                          สัปดาห์ปัจจุบัน
                         </span>
                       ) : isPastWeek ? (
                         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600">
@@ -216,10 +238,10 @@ export default async function ScheduleManagementPage({
                       )}
                     </td>
                     <td className="p-3 text-slate-600">
-                      {new Date(s.startDate).toLocaleDateString("th-TH")}
+                      {TH_DATE_FMT.format(new Date(s.startDate))}
                     </td>
                     <td className="p-3 font-medium text-slate-800">
-                      {new Date(s.endDate).toLocaleString("th-TH")}
+                      {TH_DATETIME_FMT.format(new Date(s.endDate))}
                     </td>
                     <td className="p-3 text-right">
                       <form

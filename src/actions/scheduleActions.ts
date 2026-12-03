@@ -1,13 +1,26 @@
 "use server";
 
+import crypto from "node:crypto";
+import { Prisma } from "@prisma/client";
 import { revalidatePath } from "next/cache";
-import { getCurrentUser } from "@/lib/auth";
+import { getSessionUser } from "@/lib/auth";
 import { isSuperAdmin } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
-import { addDays } from "date-fns";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function parseBangkokDateInput(raw: string): Date {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    return new Date(`${raw}T00:00:00+07:00`);
+  }
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(raw)) {
+    return new Date(`${raw}+07:00`);
+  }
+  return new Date(raw);
+}
 
 export async function updateTrackScheduleAction(formData: FormData) {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user) {
     return { error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" };
   }
@@ -19,6 +32,11 @@ export async function updateTrackScheduleAction(formData: FormData) {
 
   if (!trackId || !startDateStr) {
     return { error: "กรุณาระบุสาขา/ระดับและวันเริ่มต้นภาคเรียนให้ครบถ้วน" };
+  }
+
+  const startDate = parseBangkokDateInput(startDateStr);
+  if (Number.isNaN(startDate.getTime())) {
+    return { error: "รูปแบบวันเริ่มต้นภาคเรียนไม่ถูกต้อง" };
   }
 
   const track = await prisma.courseTrack.findUnique({
@@ -35,9 +53,7 @@ export async function updateTrackScheduleAction(formData: FormData) {
     return { error: "เฉพาะอาจารย์ประจำวิชาของสาขานี้หรือผู้ดูแลระบบเท่านั้นที่มีสิทธิ์ตั้งค่า" };
   }
 
-  const startDate = new Date(startDateStr);
-
-  // Run term update, track update, and all 15-18 weekly schedule upserts in 1 atomic transaction (uses 1 DB connection)
+  // Run term update, track update, and single bulk upsert for all 15-18 weekly schedules in 1 atomic transaction
   await prisma.$transaction(async (tx) => {
     // Only Admin can edit term-wide academicYear/semester labels
     if (isSuperAdmin(user) && academicYear && semesterRaw) {
@@ -58,27 +74,23 @@ export async function updateTrackScheduleAction(formData: FormData) {
       },
     });
 
-    for (let i = 1; i <= track.totalWeeks; i++) {
-      const start = addDays(startDate, (i - 1) * 7);
-      const end = addDays(start, 6);
-      end.setHours(23, 59, 59, 999);
+    const values = Array.from({ length: track.totalWeeks }, (_, idx) => {
+      const weekNumber = idx + 1;
+      const start = new Date(startDate.getTime() + idx * 7 * DAY_MS);
+      const end = new Date(start.getTime() + 7 * DAY_MS - 1);
+      return Prisma.sql`(${crypto.randomUUID()}, ${trackId}, ${weekNumber}, ${`สัปดาห์ที่ ${weekNumber}`}, ${start}, ${end}, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`;
+    });
 
-      await tx.weeklyTk2Schedule.upsert({
-        where: {
-          trackId_weekNumber: {
-            trackId,
-            weekNumber: i,
-          },
-        },
-        update: { startDate: start, endDate: end },
-        create: {
-          trackId,
-          weekNumber: i,
-          title: `สัปดาห์ที่ ${i}`,
-          startDate: start,
-          endDate: end,
-        },
-      });
+    if (values.length > 0) {
+      await tx.$executeRaw`
+        INSERT INTO "WeeklyTk2Schedule" ("id", "trackId", "weekNumber", "title", "startDate", "endDate", "createdAt", "updatedAt")
+        VALUES ${Prisma.join(values)}
+        ON CONFLICT ("trackId", "weekNumber")
+        DO UPDATE SET
+          "startDate" = EXCLUDED."startDate",
+          "endDate" = EXCLUDED."endDate",
+          "updatedAt" = CURRENT_TIMESTAMP
+      `;
     }
   });
 
@@ -87,7 +99,7 @@ export async function updateTrackScheduleAction(formData: FormData) {
 }
 
 export async function extendWeekDeadlineAction(formData: FormData) {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user) {
     return { error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" };
   }
@@ -100,10 +112,26 @@ export async function extendWeekDeadlineAction(formData: FormData) {
     return { error: "กรุณาระบุข้อมูลสัปดาห์และวันหมดเขตใหม่ให้ครบถ้วน" };
   }
 
-  const track = await prisma.courseTrack.findUnique({
-    where: { id: trackId },
-    select: { id: true, instructorId: true },
-  });
+  const newEndDate = parseBangkokDateInput(newEndDateStr);
+  if (Number.isNaN(newEndDate.getTime())) {
+    return { error: "รูปแบบวันหมดเขตใหม่ไม่ถูกต้อง" };
+  }
+
+  const [track, schedule] = await Promise.all([
+    prisma.courseTrack.findUnique({
+      where: { id: trackId },
+      select: { id: true, instructorId: true },
+    }),
+    prisma.weeklyTk2Schedule.findUnique({
+      where: {
+        trackId_weekNumber: {
+          trackId,
+          weekNumber,
+        },
+      },
+      select: { id: true, startDate: true },
+    }),
+  ]);
 
   if (!track) {
     return { error: "ไม่พบข้อมูลสาขาวิชา" };
@@ -113,14 +141,17 @@ export async function extendWeekDeadlineAction(formData: FormData) {
     return { error: "ไม่มีสิทธิ์ปรับวันส่งของสาขาวิชานี้" };
   }
 
+  if (!schedule) {
+    return { error: `ไม่พบตารางกำหนดการของสัปดาห์ที่ ${weekNumber}` };
+  }
+
+  if (newEndDate < schedule.startDate) {
+    return { error: "วันหมดเขตใหม่ต้องไม่น้อยกว่าวันเริ่มต้นของสัปดาห์นั้น" };
+  }
+
   await prisma.weeklyTk2Schedule.update({
-    where: {
-      trackId_weekNumber: {
-        trackId,
-        weekNumber,
-      },
-    },
-    data: { endDate: new Date(newEndDateStr) },
+    where: { id: schedule.id },
+    data: { endDate: newEndDate },
   });
 
   revalidatePath("/", "layout");

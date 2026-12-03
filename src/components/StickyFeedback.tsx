@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   MessageSquare,
   Clock,
@@ -53,18 +54,23 @@ export function StickyFeedback({
 
   useEffect(() => {
     if (!historyOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") setHistoryOpen(false);
     };
     window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", handleKeyDown);
+    };
   }, [historyOpen]);
 
   const formatDateTime = (val: Date | string) =>
-    new Date(val).toLocaleString("th-TH", {
+    `${new Date(val).toLocaleString("th-TH", {
       dateStyle: "medium",
       timeStyle: "short",
-    });
+    })} น.`;
 
   return (
     <>
@@ -246,100 +252,125 @@ export function StickyFeedback({
           )}
         </div>
 
-        {/* Flush muted footer bar */}
-        <div className="px-5 py-3 bg-slate-50/70 border-t border-slate-100">
-          <p className="text-[11px] text-ink-muted leading-relaxed">
-            แก้ไขไฟล์ตามคำแนะนำแล้วอัปโหลดส่งทับในกล่องเดิม (ระบบไม่มีช่องแชตโต้ตอบ)
-          </p>
-        </div>
+        {/* Flush muted footer bar (hidden once approved) */}
+        {submissionStatus !== "APPROVED" && (
+          <div className="px-5 py-3 bg-slate-50/70 border-t border-slate-100">
+            <p className="text-[11px] text-ink-muted leading-relaxed">
+              แก้ไขไฟล์ตามคำแนะนำแล้วอัปโหลดส่งทับในกล่องเดิม (ระบบไม่มีช่องแชตโต้ตอบ)
+            </p>
+          </div>
+        )}
       </div>
 
       {/* Adaptive History Overlay: Mobile Full-Screen Sheet / PC Side Drawer */}
-      {historyOpen && (
-        <div
-          onClick={() => setHistoryOpen(false)}
-          role="dialog"
-          aria-modal="true"
-          aria-label="ประวัติการตรวจงานทั้งหมด"
-          className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-[2px] flex justify-end"
-        >
+      {historyOpen &&
+        typeof document !== "undefined" &&
+        createPortal(
           <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full sm:max-w-md h-full bg-surface sm:border-l border-hairline shadow-2xl flex flex-col animate-in fade-in sm:slide-in-from-right duration-200"
+            onClick={() => setHistoryOpen(false)}
+            role="dialog"
+            aria-modal="true"
+            aria-label="ประวัติการตรวจงานทั้งหมด"
+            className="fixed inset-0 z-[60] bg-slate-900/40 backdrop-blur-[2px] flex justify-end"
           >
-            <div className="px-5 py-4 border-b border-hairline bg-surface flex items-center justify-between gap-3 shrink-0">
-              <div className="flex items-center gap-2 min-w-0">
-                <History className="w-4 h-4 text-primary shrink-0" />
-                <h4 className="text-sm font-bold text-ink truncate">
-                  ประวัติการตรวจทั้งหมด ({totalCount} รอบ)
-                </h4>
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full sm:max-w-md h-full bg-surface sm:border-l border-hairline shadow-2xl flex flex-col animate-in fade-in sm:slide-in-from-right duration-200"
+            >
+              <div className="px-5 py-4 border-b border-hairline bg-surface flex items-center justify-between gap-3 shrink-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <History className="w-4 h-4 text-primary shrink-0" />
+                  <h4 className="text-sm font-bold text-ink truncate">
+                    ประวัติการตรวจทั้งหมด ({totalCount} รอบ)
+                  </h4>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setHistoryOpen(false)}
+                  aria-label="ปิดประวัติการตรวจ"
+                  className="p-1.5 rounded-lg text-ink-muted hover:text-ink hover:bg-canvas transition"
+                >
+                  <X className="w-5 h-5" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setHistoryOpen(false)}
-                aria-label="ปิดประวัติการตรวจ"
-                className="p-1.5 rounded-lg text-ink-muted hover:text-ink hover:bg-canvas transition"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
 
-            <div className="flex-1 overflow-y-auto p-5 divide-y divide-hairline">
-              {sortedFeedbacks.map((item, idx) => {
-                const isApproved = item.action === "APPROVE";
-                const roundNumber = totalCount - idx;
-                const isLatest = idx === 0;
+              <div className="flex-1 overflow-y-auto p-5">
+                {sortedFeedbacks.map((item, idx) => {
+                  const isApproved = item.action === "APPROVE";
+                  const roundNumber = totalCount - idx;
+                  const isLatest = idx === 0;
+                  const isLast = idx === sortedFeedbacks.length - 1;
 
-                return (
-                  <div
-                    key={item.id || idx}
-                    className="py-4 first:pt-1 last:pb-1 space-y-2.5 text-xs"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-canvas text-ink-secondary">
-                          รอบที่ {roundNumber}
-                          {isLatest ? " (ล่าสุด)" : ""}
-                        </span>
+                  return (
+                    <div
+                      key={item.id || idx}
+                      className="relative pl-6 pb-6 last:pb-1 space-y-2 text-xs"
+                    >
+                      {!isLast && (
                         <span
-                          className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
-                            isApproved
-                              ? "bg-emerald-100 text-emerald-800"
-                              : "bg-rose-100 text-rose-800"
-                          }`}
-                        >
-                          {isApproved ? "✓ อนุมัติผ่าน" : "✕ ส่งกลับแก้ไข"}
+                          aria-hidden="true"
+                          className="absolute left-[5px] top-3 bottom-0 w-px bg-slate-200"
+                        />
+                      )}
+                      <span
+                        aria-hidden="true"
+                        className={`absolute left-0 top-1.5 w-[11px] h-[11px] rounded-full ring-4 ring-surface ${
+                          isApproved ? "bg-emerald-500" : "bg-rose-500"
+                        }`}
+                      />
+
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-canvas text-ink-secondary">
+                            รอบที่ {roundNumber}
+                            {isLatest ? " (ล่าสุด)" : ""}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                              isApproved
+                                ? "bg-emerald-100 text-emerald-800"
+                                : "bg-rose-100 text-rose-800"
+                            }`}
+                          >
+                            {isApproved ? "✓ อนุมัติผ่าน" : "✕ ส่งกลับแก้ไข"}
+                          </span>
+                        </div>
+
+                        <span className="text-[11px] text-ink-muted flex items-center gap-1">
+                          <Clock className="w-3 h-3 shrink-0" />
+                          <span>{formatDateTime(item.createdAt)}</span>
                         </span>
                       </div>
 
-                      <span className="text-[11px] text-ink-muted flex items-center gap-1">
-                        <Clock className="w-3 h-3 shrink-0" />
-                        <span>{formatDateTime(item.createdAt)}</span>
-                      </span>
-                    </div>
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <strong className="text-ink">
+                          {item.reviewer?.name || "อาจารย์ผู้ตรวจ"}
+                        </strong>
+                        <span className="text-[11px] text-ink-muted">
+                          •{" "}
+                          {item.reviewerTier === 1
+                            ? "อาจารย์ที่ปรึกษา"
+                            : "อาจารย์ประจำวิชา"}
+                        </span>
+                      </div>
 
-                    <div className="flex flex-wrap items-center gap-2 text-xs">
-                      <strong className="text-ink">
-                        {item.reviewer?.name || "อาจารย์ผู้ตรวจ"}
-                      </strong>
-                      <span className="text-[11px] text-ink-muted">
-                        •{" "}
-                        {item.reviewerTier === 1
-                          ? "อาจารย์ที่ปรึกษา"
-                          : "อาจารย์ประจำวิชา"}
-                      </span>
+                      <p
+                        className={`text-xs leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] p-3 rounded-xl ${
+                          isApproved
+                            ? "bg-emerald-50/55 text-ink"
+                            : "bg-rose-50/65 text-ink"
+                        }`}
+                      >
+                        {item.comment || "(ไม่มีข้อความระบุเพิ่มเติม)"}
+                      </p>
                     </div>
-
-                    <p className="text-xs text-ink-secondary leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] bg-canvas/60 p-3 rounded-xl border border-hairline/70">
-                      {item.comment || "(ไม่มีข้อความระบุเพิ่มเติม)"}
-                    </p>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
     </>
   );
 }

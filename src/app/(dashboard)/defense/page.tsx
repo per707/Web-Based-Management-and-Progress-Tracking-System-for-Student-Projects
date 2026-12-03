@@ -165,6 +165,7 @@ export default async function DefensePage() {
       prisma.topicDefense.findMany({
         where: {
           status: { in: ["SCHEDULED", "IN_PROGRESS", "INSTRUCTOR_REQUESTED"] },
+          group: { term: { isActive: true } },
         },
         select: {
           groupId: true,

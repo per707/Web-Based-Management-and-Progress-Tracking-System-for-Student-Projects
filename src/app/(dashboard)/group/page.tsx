@@ -19,8 +19,33 @@ export default async function GroupPage() {
       ? Promise.resolve(null)
       : prisma.projectGroup.findFirst({
           include: {
-            advisor: true,
-            members: { include: { user: true } },
+            advisor: {
+              select: {
+                id: true,
+                name: true,
+                role: true,
+                email: true,
+                department: true,
+                expertise: true,
+                bio: true,
+              },
+            },
+            members: {
+              include: {
+                user: {
+                  select: {
+                    id: true,
+                    name: true,
+                    role: true,
+                    studentCode: true,
+                    programLevel: true,
+                    majorCode: true,
+                    email: true,
+                    department: true,
+                  },
+                },
+              },
+            },
             topicDefense: true,
           },
         }),

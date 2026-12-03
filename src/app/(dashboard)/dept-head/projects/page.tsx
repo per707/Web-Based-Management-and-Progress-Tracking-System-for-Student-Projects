@@ -1,5 +1,8 @@
 import { getCurrentUser } from "@/lib/auth";
-import { getEligibleAdvisorsAndExperts } from "@/lib/academic";
+import {
+  enrichProjectsWithSubmissionCounts,
+  getEligibleAdvisorsAndExperts,
+} from "@/lib/academic";
 import { isDepartmentHeadUser, isSuperAdmin } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { ProjectsDirectoryClientView } from "@/components/ProjectsDirectoryClientView";
@@ -25,7 +28,7 @@ export default async function DeptHeadProjectsPage() {
     );
   }
 
-  const [projects, advisorsList] = await Promise.all([
+  const [rawProjects, advisorsList] = await Promise.all([
     prisma.projectGroup.findMany({
       select: {
         id: true,
@@ -36,23 +39,19 @@ export default async function DeptHeadProjectsPage() {
         advisor: { select: { id: true, name: true } },
         track: { select: { id: true, code: true, level: true, majorName: true, totalWeeks: true } },
         members: {
+          where: { status: "ACCEPTED" },
           select: {
             user: { select: { name: true, studentCode: true, username: true } },
           },
         },
         topicDefense: { select: { status: true } },
-        submissions: {
-          select: {
-            status: true,
-            weekNumber: true,
-            task: { select: { code: true } },
-          },
-        },
       },
       orderBy: { projectCode: "asc" },
     }),
     getEligibleAdvisorsAndExperts().then((rows) => rows.map((r) => ({ id: r.id, name: r.name }))),
   ]);
+
+  const projects = await enrichProjectsWithSubmissionCounts(rawProjects);
 
   return (
     <ProjectsDirectoryClientView

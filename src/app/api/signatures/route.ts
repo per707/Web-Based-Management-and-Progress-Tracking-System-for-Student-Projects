@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getCurrentUser } from "@/lib/auth";
+import { getSessionUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import {
   deleteProtectedFile,
@@ -10,7 +10,7 @@ import {
 const MAX_SIGNATURE_BYTES = 5 * 1024 * 1024;
 
 export async function GET() {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user) {
     return NextResponse.json({ error: "กรุณาเข้าสู่ระบบก่อนใช้งาน" }, { status: 401 });
   }
@@ -21,7 +21,7 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user) {
     return NextResponse.json({ error: "กรุณาเข้าสู่ระบบก่อนใช้งาน" }, { status: 401 });
   }
@@ -81,7 +81,7 @@ export async function POST(request: NextRequest) {
 }
 
 export async function DELETE() {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user) {
     return NextResponse.json({ error: "กรุณาเข้าสู่ระบบก่อนใช้งาน" }, { status: 401 });
   }

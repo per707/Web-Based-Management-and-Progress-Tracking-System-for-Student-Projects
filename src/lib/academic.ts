@@ -101,18 +101,60 @@ export async function getEligibleAdvisorsAndExperts() {
       bio: true,
       isDepartmentHead: true,
       isAdmin: true,
-      advisedGroups: {
-        where: { isLocked: true },
+      _count: {
         select: {
-          id: true,
-          projectCode: true,
-          titleTh: true,
-          status: true,
-          isLocked: true,
+          advisedGroups: {
+            where: {
+              isLocked: true,
+              term: { isActive: true },
+            },
+          },
         },
       },
     },
     orderBy: { name: "asc" },
+  });
+}
+
+/**
+ * Computes approved chapter count and submitted TK2 week count in a single SQL GROUP BY
+ * query instead of fetching full Submission rows for every group in project directories.
+ */
+export async function enrichProjectsWithSubmissionCounts<T extends { id: string }>(
+  projects: T[]
+): Promise<Array<T & { approvedChaptersCount: number; submittedTk2Count: number }>> {
+  if (projects.length === 0) return [];
+
+  const groupIds = projects.map((p) => p.id);
+  const rows = await prisma.$queryRaw<
+    Array<{
+      groupId: string;
+      approvedChaptersCount: number;
+      submittedTk2Count: number;
+    }>
+  >`
+    SELECT
+      s."groupId" AS "groupId",
+      COUNT(*) FILTER (
+        WHERE s."status" = 'APPROVED' AND s."weekNumber" = 0 AND dt."code" LIKE 'CH%'
+      )::int AS "approvedChaptersCount",
+      COUNT(*) FILTER (
+        WHERE s."weekNumber" > 0 AND s."status" <> 'DRAFT'
+      )::int AS "submittedTk2Count"
+    FROM "Submission" s
+    LEFT JOIN "DeliverableTask" dt ON dt."id" = s."taskId"
+    WHERE s."groupId" = ANY(${groupIds}::text[])
+    GROUP BY s."groupId"
+  `;
+
+  const countsMap = new Map(rows.map((r) => [r.groupId, r]));
+  return projects.map((p) => {
+    const counts = countsMap.get(p.id);
+    return {
+      ...p,
+      approvedChaptersCount: counts?.approvedChaptersCount ?? 0,
+      submittedTk2Count: counts?.submittedTk2Count ?? 0,
+    };
   });
 }
 

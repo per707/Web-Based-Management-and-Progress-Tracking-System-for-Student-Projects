@@ -1,13 +1,13 @@
 "use server";
 
 import { revalidatePath, revalidateTag } from "next/cache";
-import { getCurrentUser } from "@/lib/auth";
+import { getSessionUser } from "@/lib/auth";
 import { isSuperAdmin } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { hashPassword } from "@/lib/session";
 
 export async function createStudentAction(formData: FormData) {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user || !isSuperAdmin(user)) {
     return { error: "เฉพาะผู้ดูแลระบบ (Admin) เท่านั้นที่มีสิทธิ์จัดการรายชื่อผู้ใช้" };
   }
@@ -60,7 +60,7 @@ export async function createStudentAction(formData: FormData) {
 }
 
 export async function createTeacherAction(formData: FormData) {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user || !isSuperAdmin(user)) {
     return { error: "เฉพาะผู้ดูแลระบบ (Admin) เท่านั้นที่มีสิทธิ์จัดการรายชื่ออาจารย์" };
   }
@@ -134,7 +134,7 @@ export async function createTeacherAction(formData: FormData) {
 }
 
 export async function toggleDepartmentHeadAction(input: string | FormData) {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user || !isSuperAdmin(user)) {
     return { error: "เฉพาะผู้ดูแลระบบเท่านั้นที่มีสิทธิ์ปรับตำแหน่งหัวหน้าแผนกวิชา" };
   }
@@ -198,7 +198,7 @@ export async function toggleDepartmentHeadAction(input: string | FormData) {
 }
 
 export async function updateCourseTrackConfigAction(formData: FormData) {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user || !isSuperAdmin(user)) {
     return { error: "เฉพาะผู้ดูแลระบบเท่านั้นที่มีสิทธิ์ตั้งค่าอาจารย์ประจำวิชาของสาขา" };
   }
@@ -210,58 +210,66 @@ export async function updateCourseTrackConfigAction(formData: FormData) {
     return { error: "ไม่พบข้อมูลสาขางาน (CourseTrack)" };
   }
 
-  const track = await prisma.courseTrack.findUnique({
-    where: { id: trackId },
-    select: { id: true, instructorId: true },
-  });
-  if (!track) {
-    return { error: "ไม่พบสาขางานที่ระบุ" };
-  }
-
-  // If assigning a new instructor, ensure they do not currently hold active advised groups
-  if (instructorId && instructorId !== track.instructorId) {
-    const teacher = await prisma.user.findUnique({
-      where: { id: instructorId },
-      include: {
-        advisedGroups: { where: { isLocked: true }, select: { id: true } },
-      },
+  const txResult = await prisma.$transaction(async (tx) => {
+    const track = await tx.courseTrack.findUnique({
+      where: { id: trackId },
+      select: { id: true, instructorId: true },
     });
-    if (!teacher || teacher.role === "STUDENT") {
-      return { error: "ไม่พบข้อมูลอาจารย์ที่เลือก" };
-    }
-    if (teacher.advisedGroups.length > 0) {
-      return {
-        error: `ไม่สามารถตั้ง ${teacher.name} เป็นอาจารย์ประจำวิชาได้ เนื่องจากกำลังเป็นที่ปรึกษาโครงงานอยู่ ${teacher.advisedGroups.length} กลุ่ม (ตามกฎอาจารย์ประจำวิชาห้ามเป็นที่ปรึกษา)`,
-      };
+    if (!track) {
+      return { error: "ไม่พบสาขางานที่ระบุ" };
     }
 
-    await prisma.user.update({
-      where: { id: instructorId },
-      data: { role: "INSTRUCTOR" },
-    });
-  }
+    // If assigning a new instructor, ensure they do not currently hold active advised groups
+    if (instructorId && instructorId !== track.instructorId) {
+      const teacher = await tx.user.findUnique({
+        where: { id: instructorId },
+        include: {
+          advisedGroups: { where: { isLocked: true }, select: { id: true } },
+        },
+      });
+      if (!teacher || teacher.role === "STUDENT") {
+        return { error: "ไม่พบข้อมูลอาจารย์ที่เลือก" };
+      }
+      if (teacher.advisedGroups.length > 0) {
+        return {
+          error: `ไม่สามารถตั้ง ${teacher.name} เป็นอาจารย์ประจำวิชาได้ เนื่องจากกำลังเป็นที่ปรึกษาโครงงานอยู่ ${teacher.advisedGroups.length} กลุ่ม (ตามกฎอาจารย์ประจำวิชาห้ามเป็นที่ปรึกษา)`,
+        };
+      }
 
-  const previousInstructorId = track.instructorId;
-
-  await prisma.courseTrack.update({
-    where: { id: trackId },
-    data: {
-      instructorId,
-      defenseSchedulingMode: "STUDENT_BOOKING",
-    },
-  });
-
-  // If previous instructor no longer teaches any active track, convert role back to ADVISOR so they can advise groups
-  if (previousInstructorId && previousInstructorId !== instructorId) {
-    const remainingTracks = await prisma.courseTrack.count({
-      where: { instructorId: previousInstructorId, term: { isActive: true } },
-    });
-    if (remainingTracks === 0) {
-      await prisma.user.update({
-        where: { id: previousInstructorId },
-        data: { role: "ADVISOR" },
+      await tx.user.update({
+        where: { id: instructorId },
+        data: { role: "INSTRUCTOR" },
       });
     }
+
+    const previousInstructorId = track.instructorId;
+
+    await tx.courseTrack.update({
+      where: { id: trackId },
+      data: {
+        instructorId,
+        defenseSchedulingMode: "STUDENT_BOOKING",
+      },
+    });
+
+    // If previous instructor no longer teaches any active track, convert role back to ADVISOR so they can advise groups
+    if (previousInstructorId && previousInstructorId !== instructorId) {
+      const remainingTracks = await tx.courseTrack.count({
+        where: { instructorId: previousInstructorId, term: { isActive: true } },
+      });
+      if (remainingTracks === 0) {
+        await tx.user.update({
+          where: { id: previousInstructorId },
+          data: { role: "ADVISOR" },
+        });
+      }
+    }
+
+    return { success: true };
+  });
+
+  if ("error" in txResult && txResult.error) {
+    return txResult;
   }
 
   try {
@@ -272,7 +280,7 @@ export async function updateCourseTrackConfigAction(formData: FormData) {
 }
 
 export async function deleteUserAction(userId: string) {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user || !isSuperAdmin(user)) {
     return { error: "เฉพาะผู้ดูแลระบบ (Admin) เท่านั้นที่มีสิทธิ์ลบผู้ใช้" };
   }

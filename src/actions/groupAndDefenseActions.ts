@@ -4,7 +4,7 @@
 
 import { Prisma } from "@prisma/client";
 import { revalidatePath } from "next/cache";
-import { getCurrentUser } from "@/lib/auth";
+import { getSessionUser } from "@/lib/auth";
 import { getActiveTermInstructorIds, resolveTrackForStudent } from "@/lib/academic";
 import { isSuperAdmin, isDepartmentHeadUser, isGroupInstructor } from "@/lib/permissions";
 import { saveProtectedUpload, deleteProtectedFile } from "@/lib/fileStorage";
@@ -120,7 +120,7 @@ async function checkCommitteeScheduleConflict(
 }
 
 export async function createProjectGroupAction(formData: FormData) {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user) return { error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" };
 
   const titleTh = (formData.get("titleTh") as string)?.trim();
@@ -213,7 +213,7 @@ export async function createProjectGroupAction(formData: FormData) {
 }
 
 export async function updateProjectGroupAction(formData: FormData) {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user) return { error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" };
 
   const groupId = (formData.get("groupId") as string)?.trim();
@@ -267,7 +267,7 @@ export async function updateProjectGroupAction(formData: FormData) {
 }
 
 export async function leaveGroupAction(groupId: string) {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user) return { error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" };
 
   const group = await prisma.projectGroup.findUnique({
@@ -302,7 +302,7 @@ export async function leaveGroupAction(groupId: string) {
 }
 
 export async function removeMemberAction(groupId: string, targetUserId: string) {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user) return { error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" };
 
   const group = await prisma.projectGroup.findUnique({
@@ -339,7 +339,7 @@ export async function removeMemberAction(groupId: string, targetUserId: string) 
 }
 
 export async function cancelInvitationAction(membershipId: string) {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user) return { error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" };
 
   const membership = await prisma.groupMember.findUnique({
@@ -351,10 +351,14 @@ export async function cancelInvitationAction(membershipId: string) {
     return { error: "ไม่พบคำเชิญที่รอดำเนินการ" };
   }
 
+  if (membership.group.isLocked) {
+    return { error: "กลุ่มนี้มีอาจารย์ที่ปรึกษาแล้ว ไม่สามารถแก้ไขคำเชิญได้" };
+  }
+
   const isLeader = membership.group.members.some(
-    (m) => m.userId === user.id && m.roleInGroup === "LEADER"
+    (m) => m.userId === user.id && m.roleInGroup === "LEADER" && m.status === "ACCEPTED"
   );
-  if (!isLeader && user.role !== "ADMIN") {
+  if (!isLeader && !isSuperAdmin(user)) {
     return { error: "เฉพาะหัวหน้ากลุ่มเท่านั้นที่สามารถยกเลิกคำเชิญได้" };
   }
 
@@ -367,7 +371,7 @@ export async function cancelInvitationAction(membershipId: string) {
 }
 
 export async function disbandProjectGroupAction(groupId: string) {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user) return { error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" };
 
   const group = await prisma.projectGroup.findUnique({
@@ -415,7 +419,7 @@ export async function disbandProjectGroupAction(groupId: string) {
 }
 
 export async function inviteMemberAction(groupId: string, studentCode: string) {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user) return { error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" };
 
   const group = await prisma.projectGroup.findUnique({
@@ -486,7 +490,7 @@ export async function inviteMemberAction(groupId: string, studentCode: string) {
 }
 
 export async function respondInvitationAction(membershipId: string, accept: boolean) {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user) return { error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" };
 
   let txResult: { error?: string; success?: boolean };
@@ -573,7 +577,7 @@ export async function respondInvitationAction(membershipId: string, accept: bool
 }
 
 export async function requestAdvisorAction(formData: FormData) {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user) return { error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" };
 
   const groupId = (formData.get("groupId") as string)?.trim();
@@ -691,7 +695,7 @@ export async function requestAdvisorAction(formData: FormData) {
 }
 
 export async function cancelAdvisorRequestAction(groupId: string) {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user) return { error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" };
 
   const group = await prisma.projectGroup.findUnique({
@@ -723,29 +727,41 @@ export async function cancelAdvisorRequestAction(groupId: string) {
 }
 
 export async function advisorRespondAction(groupId: string, accept: boolean) {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user) return { error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" };
 
-  const group = await prisma.projectGroup.findUnique({
-    where: { id: groupId },
-    include: { members: true },
-  });
+  const txResult = await prisma.$transaction(async (tx) => {
+    const group = await tx.projectGroup.findUnique({
+      where: { id: groupId },
+      include: { members: true },
+    });
 
-  if (!group || group.advisorId !== user.id) {
-    return { error: "เฉพาะอาจารย์ที่ปรึกษาที่ได้รับการร้องขอเท่านั้นที่มีสิทธิ์ตอบรับกลุ่มนี้" };
-  }
+    if (!group || group.advisorId !== user.id) {
+      return { error: "เฉพาะอาจารย์ที่ปรึกษาที่ได้รับการร้องขอเท่านั้นที่มีสิทธิ์ตอบรับกลุ่มนี้" };
+    }
 
-  if (accept) {
-    // Lock the group & auto-pass Tier 1 (Advisor approval = 1/3 of ทค.1)
-    await prisma.$transaction([
-      prisma.projectGroup.update({
-        where: { id: groupId },
+    if (group.isLocked || group.status !== "PENDING_ADVISOR") {
+      return { error: "คำขอนี้ถูกดำเนินการไปแล้ว หรือกลุ่มได้รับการยืนยันเป็นที่ปรึกษาแล้ว" };
+    }
+
+    if (accept) {
+      const updated = await tx.projectGroup.updateMany({
+        where: {
+          id: groupId,
+          advisorId: user.id,
+          status: "PENDING_ADVISOR",
+          isLocked: false,
+        },
         data: {
           status: "ADVISOR_ACCEPTED",
           isLocked: true,
         },
-      }),
-      prisma.topicDefense.upsert({
+      });
+      if (updated.count === 0) {
+        return { error: "คำขอนี้ถูกดำเนินการไปแล้ว หรือกลุ่มได้รับการยืนยันเป็นที่ปรึกษาแล้ว" };
+      }
+
+      await tx.topicDefense.upsert({
         where: { groupId },
         create: {
           groupId,
@@ -753,17 +769,45 @@ export async function advisorRespondAction(groupId: string, accept: boolean) {
           tk1Status: "NOT_SUBMITTED",
         },
         update: {},
-      }),
-      prisma.groupMember.deleteMany({
+      });
+
+      await tx.groupMember.deleteMany({
         where: {
           groupId,
           status: "PENDING",
         },
-      }),
-    ]);
+      });
 
+      return { success: true, accepted: true, members: group.members };
+    }
+
+    const declined = await tx.projectGroup.updateMany({
+      where: {
+        id: groupId,
+        advisorId: user.id,
+        status: "PENDING_ADVISOR",
+        isLocked: false,
+      },
+      data: {
+        advisorId: null,
+        status: "FORMING",
+        isLocked: false,
+      },
+    });
+    if (declined.count === 0) {
+      return { error: "คำขอนี้ถูกดำเนินการไปแล้ว หรือกลุ่มได้รับการยืนยันเป็นที่ปรึกษาแล้ว" };
+    }
+
+    return { success: true, accepted: false, members: group.members };
+  });
+
+  if ("error" in txResult && txResult.error) {
+    return { error: txResult.error };
+  }
+
+  if (txResult.accepted) {
     // Notify all accepted members in one batched insert
-    const acceptedMembers = group.members.filter((m) => m.status === "ACCEPTED");
+    const acceptedMembers = (txResult.members || []).filter((m) => m.status === "ACCEPTED");
     if (acceptedMembers.length > 0) {
       await prisma.notification.createMany({
         data: acceptedMembers.map((m) => ({
@@ -775,20 +819,11 @@ export async function advisorRespondAction(groupId: string, accept: boolean) {
       });
     }
   } else {
-    // Decline
-    await prisma.projectGroup.update({
-      where: { id: groupId },
-      data: {
-        advisorId: null,
-        status: "FORMING",
-        isLocked: false,
-      },
-    });
-
     // Notify all members in one batched insert
-    if (group.members.length > 0) {
+    const members = txResult.members || [];
+    if (members.length > 0) {
       await prisma.notification.createMany({
-        data: group.members.map((m) => ({
+        data: members.map((m) => ({
           userId: m.userId,
           title: "อาจารย์ปฏิเสธคำขอเป็นที่ปรึกษา",
           message: `${user.name} ได้ปฏิเสธคำขอเป็นที่ปรึกษาโครงงาน ท่านสามารถเลือกยื่นขออาจารย์ท่านอื่นหรือยื่นใหม่ได้`,
@@ -803,7 +838,7 @@ export async function advisorRespondAction(groupId: string, accept: boolean) {
 }
 
 export async function studentSubmitTk1Action(formData: FormData) {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user) return { error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" };
 
   const groupId = (formData.get("groupId") as string)?.trim();
@@ -921,7 +956,7 @@ export async function studentSubmitTk1Action(formData: FormData) {
 }
 
 export async function studentCancelTk1SubmissionAction(groupId: string) {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user) return { error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" };
   if (!groupId) return { error: "ไม่พบข้อมูลกลุ่มโครงงาน" };
 
@@ -944,25 +979,31 @@ export async function studentCancelTk1SubmissionAction(groupId: string) {
   const currentStatus = defense?.tk1Status || "NOT_SUBMITTED";
 
   if (currentStatus === "PENDING_INSTRUCTOR") {
-    await prisma.topicDefense.update({
-      where: { groupId },
+    const updated = await prisma.topicDefense.updateMany({
+      where: { groupId, tk1Status: "PENDING_INSTRUCTOR" },
       data: {
         tk1Status: "NOT_SUBMITTED",
         tk1SubmittedAt: null,
       },
     });
+    if (updated.count === 0) {
+      return { error: "ไม่สามารถยกเลิกได้ เนื่องจากอาจารย์ประจำวิชาได้พิจารณาเอกสารไปแล้ว" };
+    }
     revalidatePath("/", "layout");
     return { success: true, nextTk1Status: "NOT_SUBMITTED" };
   }
 
   if (currentStatus === "PENDING_DEPT_HEAD") {
-    await prisma.topicDefense.update({
-      where: { groupId },
+    const updated = await prisma.topicDefense.updateMany({
+      where: { groupId, tk1Status: "PENDING_DEPT_HEAD" },
       data: {
         tk1Status: "INSTRUCTOR_APPROVED",
         tk1SubmittedAt: null,
       },
     });
+    if (updated.count === 0) {
+      return { error: "ไม่สามารถยกเลิกได้ เนื่องจากหัวหน้าแผนกได้พิจารณาเอกสารไปแล้ว" };
+    }
     revalidatePath("/", "layout");
     return { success: true, nextTk1Status: "INSTRUCTOR_APPROVED" };
   }
@@ -973,7 +1014,7 @@ export async function studentCancelTk1SubmissionAction(groupId: string) {
 }
 
 export async function instructorReviewTk1Action(formData: FormData) {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user) return { error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" };
 
   const groupId = (formData.get("groupId") as string)?.trim();
@@ -998,29 +1039,41 @@ export async function instructorReviewTk1Action(formData: FormData) {
     return { error: "เฉพาะอาจารย์ประจำวิชาของระดับ/สาขานี้เท่านั้นที่มีสิทธิ์พิจารณา ทค.1" };
   }
 
+  if (!isSuperAdmin(user) && group.topicDefense?.tk1Status !== "PENDING_INSTRUCTOR") {
+    return { error: "คำร้อง ทค.1 นี้ไม่ได้อยู่ในคิวรออาจารย์ประจำวิชาพิจารณา" };
+  }
+
   if (decision === "REQUEST_CHANGES" && !comment) {
     return { error: "กรุณาระบุเหตุผลหรือสิ่งที่ต้องแก้ไขก่อนส่งกลับให้นักศึกษา" };
   }
 
+  const superAdmin = isSuperAdmin(user);
+
   if (decision === "APPROVE") {
-    await prisma.topicDefense.upsert({
-      where: { groupId },
-      create: {
-        groupId,
-        tk1Status: "INSTRUCTOR_APPROVED",
-        tk1InstructorApprovedAt: new Date(),
-        tk1InstructorApprovedById: user.id,
-        tk1InstructorComment: comment || "ผ่านความเห็นชอบจากอาจารย์ประจำวิชา",
-        status: "WAITING_TK1",
-      },
-      update: {
-        tk1Status: "INSTRUCTOR_APPROVED",
-        tk1InstructorApprovedAt: new Date(),
-        tk1InstructorApprovedById: user.id,
-        tk1InstructorComment: comment || "ผ่านความเห็นชอบจากอาจารย์ประจำวิชา",
-        status: "WAITING_TK1",
-      },
-    });
+    const approveData = {
+      tk1Status: "INSTRUCTOR_APPROVED",
+      tk1InstructorApprovedAt: new Date(),
+      tk1InstructorApprovedById: user.id,
+      tk1InstructorComment: comment || "ผ่านความเห็นชอบจากอาจารย์ประจำวิชา",
+      status: "WAITING_TK1",
+    };
+
+    if (group.topicDefense) {
+      const updated = await prisma.topicDefense.updateMany({
+        where: {
+          groupId,
+          ...(superAdmin ? {} : { tk1Status: "PENDING_INSTRUCTOR" }),
+        },
+        data: approveData,
+      });
+      if (updated.count === 0) {
+        return { error: "คำร้อง ทค.1 นี้ถูกยกเลิกหรือดำเนินการไปแล้ว กรุณารีเฟรชหน้าจอ" };
+      }
+    } else {
+      await prisma.topicDefense.create({
+        data: { groupId, ...approveData },
+      });
+    }
 
     if (group.members.length > 0) {
       await prisma.notification.createMany({
@@ -1034,20 +1087,28 @@ export async function instructorReviewTk1Action(formData: FormData) {
       });
     }
   } else {
-    await prisma.topicDefense.upsert({
-      where: { groupId },
-      create: {
-        groupId,
-        tk1Status: "CHANGES_REQUESTED_INSTRUCTOR",
-        tk1InstructorComment: comment,
-        status: "WAITING_TK1",
-      },
-      update: {
-        tk1Status: "CHANGES_REQUESTED_INSTRUCTOR",
-        tk1InstructorComment: comment,
-        status: "WAITING_TK1",
-      },
-    });
+    const changesData = {
+      tk1Status: "CHANGES_REQUESTED_INSTRUCTOR",
+      tk1InstructorComment: comment,
+      status: "WAITING_TK1",
+    };
+
+    if (group.topicDefense) {
+      const updated = await prisma.topicDefense.updateMany({
+        where: {
+          groupId,
+          ...(superAdmin ? {} : { tk1Status: "PENDING_INSTRUCTOR" }),
+        },
+        data: changesData,
+      });
+      if (updated.count === 0) {
+        return { error: "คำร้อง ทค.1 นี้ถูกยกเลิกหรือดำเนินการไปแล้ว กรุณารีเฟรชหน้าจอ" };
+      }
+    } else {
+      await prisma.topicDefense.create({
+        data: { groupId, ...changesData },
+      });
+    }
 
     if (group.members.length > 0) {
       await prisma.notification.createMany({
@@ -1066,7 +1127,7 @@ export async function instructorReviewTk1Action(formData: FormData) {
 }
 
 export async function deptHeadReviewTk1Action(formData: FormData) {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user) return { error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" };
 
   if (!isDepartmentHeadUser(user) && !isSuperAdmin(user)) {
@@ -1102,9 +1163,14 @@ export async function deptHeadReviewTk1Action(formData: FormData) {
     return { error: "กรุณาระบุเหตุผลหรือจุดที่ต้องแก้ไขก่อนส่งกลับ" };
   }
 
+  const superAdmin = isSuperAdmin(user);
+
   if (decision === "APPROVE") {
-    await prisma.topicDefense.update({
-      where: { groupId },
+    const updated = await prisma.topicDefense.updateMany({
+      where: {
+        groupId,
+        ...(superAdmin ? {} : { tk1Status: "PENDING_DEPT_HEAD" }),
+      },
       data: {
         tk1Status: "APPROVED",
         tk1DeptHeadApprovedAt: new Date(),
@@ -1113,6 +1179,9 @@ export async function deptHeadReviewTk1Action(formData: FormData) {
         status: "WAITING_EXPERT",
       },
     });
+    if (updated.count === 0) {
+      return { error: "คำร้องนี้ถูกยกเลิกหรือดำเนินการไปแล้ว กรุณารีเฟรชหน้าจอ" };
+    }
 
     if (group.members.length > 0) {
       await prisma.notification.createMany({
@@ -1126,14 +1195,20 @@ export async function deptHeadReviewTk1Action(formData: FormData) {
       });
     }
   } else {
-    await prisma.topicDefense.update({
-      where: { groupId },
+    const updated = await prisma.topicDefense.updateMany({
+      where: {
+        groupId,
+        ...(superAdmin ? {} : { tk1Status: "PENDING_DEPT_HEAD" }),
+      },
       data: {
         tk1Status: "CHANGES_REQUESTED_DEPT_HEAD",
         tk1DeptHeadComment: comment,
         status: "WAITING_TK1",
       },
     });
+    if (updated.count === 0) {
+      return { error: "คำร้องนี้ถูกยกเลิกหรือดำเนินการไปแล้ว กรุณารีเฟรชหน้าจอ" };
+    }
 
     if (group.members.length > 0) {
       await prisma.notification.createMany({
@@ -1152,7 +1227,7 @@ export async function deptHeadReviewTk1Action(formData: FormData) {
 }
 
 export async function studentInviteExpertAction(formData: FormData) {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user) return { error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" };
 
   const groupId = (formData.get("groupId") as string)?.trim();
@@ -1208,22 +1283,23 @@ export async function studentInviteExpertAction(formData: FormData) {
     };
   }
 
-  await prisma.topicDefense.update({
-    where: { groupId },
-    data: {
-      expertId,
-      expertInviteDetails,
-      expertStatus: "PENDING",
-      status: "EXPERT_PENDING",
-      expertRespondedAt: null,
-      expertRejectReason: null,
-    },
-  });
-
-  await prisma.projectGroup.update({
-    where: { id: groupId },
-    data: { status: "TOPIC_DEFENSE_REQUESTED" },
-  });
+  await prisma.$transaction([
+    prisma.topicDefense.update({
+      where: { groupId },
+      data: {
+        expertId,
+        expertInviteDetails,
+        expertStatus: "PENDING",
+        status: "EXPERT_PENDING",
+        expertRespondedAt: null,
+        expertRejectReason: null,
+      },
+    }),
+    prisma.projectGroup.update({
+      where: { id: groupId },
+      data: { status: "TOPIC_DEFENSE_REQUESTED" },
+    }),
+  ]);
 
   // Experts rely on live sidebar badge (/defense) rather than bell notifications
 
@@ -1232,7 +1308,7 @@ export async function studentInviteExpertAction(formData: FormData) {
 }
 
 export async function studentCancelOrReinviteExpertAction(formData: FormData) {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user) return { error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" };
 
   const groupId = (formData.get("groupId") as string)?.trim();
@@ -1292,7 +1368,7 @@ export async function studentCancelOrReinviteExpertAction(formData: FormData) {
 }
 
 export async function expertWithdrawDefenseAction(formData: FormData) {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user) return { error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" };
 
   const defenseId = (formData.get("defenseId") as string)?.trim();
@@ -1361,7 +1437,7 @@ export async function expertWithdrawDefenseAction(formData: FormData) {
 }
 
 export async function expertRespondDefenseInvitationAction(formData: FormData) {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user) return { error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" };
 
   const defenseId = (formData.get("defenseId") as string)?.trim();
@@ -1413,7 +1489,7 @@ export async function expertRespondDefenseInvitationAction(formData: FormData) {
 }
 
 export async function studentRequestInstructorDefenseAction(formData: FormData) {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user) return { error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" };
 
   const groupId = (formData.get("groupId") as string)?.trim();
@@ -1489,22 +1565,23 @@ export async function studentRequestInstructorDefenseAction(formData: FormData) 
 
   const targetRoom = room || "ตามที่อาจารย์นัดหมาย";
 
-  await prisma.topicDefense.update({
-    where: { groupId },
-    data: {
-      proposedDate,
-      room: targetRoom,
-      instructorRequestDetails,
-      presentationUrl: presentationUrl || group.topicDefense.presentationUrl,
-      ...(hasPresentationLink ? { presentationLink: parsedLink.value } : {}),
-      status: "INSTRUCTOR_REQUESTED",
-    },
-  });
-
-  await prisma.projectGroup.update({
-    where: { id: groupId },
-    data: { status: "TOPIC_DEFENSE_REQUESTED" },
-  });
+  await prisma.$transaction([
+    prisma.topicDefense.update({
+      where: { groupId },
+      data: {
+        proposedDate,
+        room: targetRoom,
+        instructorRequestDetails,
+        presentationUrl: presentationUrl || group.topicDefense.presentationUrl,
+        ...(hasPresentationLink ? { presentationLink: parsedLink.value } : {}),
+        status: "INSTRUCTOR_REQUESTED",
+      },
+    }),
+    prisma.projectGroup.update({
+      where: { id: groupId },
+      data: { status: "TOPIC_DEFENSE_REQUESTED" },
+    }),
+  ]);
 
   // Track Instructors rely on live sidebar badge (/defense) rather than bell notifications
 
@@ -1513,7 +1590,7 @@ export async function studentRequestInstructorDefenseAction(formData: FormData) 
 }
 
 export async function instructorApproveDefenseRequestAction(formData: FormData) {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user) return { error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" };
 
   const groupId = (formData.get("groupId") as string)?.trim();
@@ -1606,7 +1683,7 @@ export async function instructorApproveDefenseRequestAction(formData: FormData) 
 }
 
 export async function defensePostponeOrRejectScheduleAction(formData: FormData) {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user) return { error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" };
 
   const groupId = (formData.get("groupId") as string)?.trim();
@@ -1697,7 +1774,7 @@ export async function defensePostponeOrRejectScheduleAction(formData: FormData) 
 }
 
 export async function instructorStartDefenseExamAction(formData: FormData) {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user) return { error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" };
 
   const groupId = (formData.get("groupId") as string)?.trim();
@@ -1742,7 +1819,7 @@ export async function instructorStartDefenseExamAction(formData: FormData) {
 }
 
 export async function instructorRevertStartDefenseAction(formData: FormData) {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user) return { error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" };
 
   const groupId = (formData.get("groupId") as string)?.trim();
@@ -1774,7 +1851,7 @@ export async function instructorRevertStartDefenseAction(formData: FormData) {
 }
 
 export async function toggleTrackDefenseOpenAction(formData: FormData) {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user) return { error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" };
 
   const trackId = (formData.get("trackId") as string)?.trim();
@@ -1807,7 +1884,7 @@ export async function toggleTrackDefenseOpenAction(formData: FormData) {
 }
 
 export async function saveCommitteeDefenseCommentAction(formData: FormData) {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user) return { error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" };
 
   const groupId = (formData.get("groupId") as string)?.trim();
@@ -1911,7 +1988,7 @@ export async function saveCommitteeDefenseCommentAction(formData: FormData) {
 }
 
 export async function instructorApproveWithoutDefenseAction(formData: FormData) {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user) return { error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" };
 
   const groupId = (formData.get("groupId") as string)?.trim();
@@ -1990,7 +2067,7 @@ export async function instructorApproveWithoutDefenseAction(formData: FormData) 
 }
 
 export async function instructorRecordTopicDefenseAction(formData: FormData) {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user) return { error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" };
 
   const groupId = (formData.get("groupId") as string)?.trim();
@@ -2213,7 +2290,7 @@ export async function instructorRecordTopicDefenseAction(formData: FormData) {
 }
 
 export async function studentSubmitDefenseConditionAction(formData: FormData) {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user) return { error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" };
 
   const groupId = (formData.get("groupId") as string)?.trim();
@@ -2277,7 +2354,7 @@ export async function studentSubmitDefenseConditionAction(formData: FormData) {
 }
 
 export async function committeeClearDefenseConditionAction(formData: FormData) {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user) return { error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" };
 
   const groupId = (formData.get("groupId") as string)?.trim();
@@ -2285,6 +2362,13 @@ export async function committeeClearDefenseConditionAction(formData: FormData) {
   if (!groupId) return { error: "ไม่พบข้อมูลกลุ่มโครงงาน" };
 
   const txResult = await prisma.$transaction(async (tx) => {
+    // Lock TopicDefense row to prevent concurrent Lost Updates across committee members
+    await tx.$queryRaw`
+      SELECT id FROM "TopicDefense"
+      WHERE "groupId" = ${groupId}
+      FOR UPDATE
+    `;
+
     const group = await tx.projectGroup.findUnique({
       where: { id: groupId },
       include: {

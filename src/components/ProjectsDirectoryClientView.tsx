@@ -339,17 +339,23 @@ export function ProjectsDirectoryClientView({
               p.track?.level === "PVS" ? "ปวส." : p.track?.level === "PVC" ? "ปวช." : "";
 
             // Count completed chapters (status === "APPROVED")
-            const approvedChaptersCount = (p.submissions || []).filter(
-              (s: any) =>
-                s.status === "APPROVED" &&
-                s.task?.code?.startsWith("CH") &&
-                s.weekNumber === 0
-            ).length;
+            const approvedChaptersCount =
+              typeof p.approvedChaptersCount === "number"
+                ? p.approvedChaptersCount
+                : (p.submissions || []).filter(
+                    (s: any) =>
+                      s.status === "APPROVED" &&
+                      s.task?.code?.startsWith("CH") &&
+                      s.weekNumber === 0
+                  ).length;
 
             // Count submitted weeks for TK2
-            const submittedTk2Count = (p.submissions || []).filter(
-              (s: any) => s.weekNumber > 0 && s.status !== "DRAFT"
-            ).length;
+            const submittedTk2Count =
+              typeof p.submittedTk2Count === "number"
+                ? p.submittedTk2Count
+                : (p.submissions || []).filter(
+                    (s: any) => s.weekNumber > 0 && s.status !== "DRAFT"
+                  ).length;
 
             return (
               <div

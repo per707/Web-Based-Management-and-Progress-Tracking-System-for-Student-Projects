@@ -36,7 +36,9 @@ export default async function DeptHeadDashboardPage() {
 
   const [
     tracks,
+    trackGroupStats,
     totalGroups,
+    pendingDeptHeadTotalCount,
     pendingDeptHeadGroups,
     tk1ApprovedCount,
     defensePassedCount,
@@ -45,18 +47,33 @@ export default async function DeptHeadDashboardPage() {
       where: { term: { isActive: true } },
       include: {
         instructor: { select: { id: true, name: true } },
-        groups: {
-          select: {
-            id: true,
-            topicDefense: {
-              select: { tk1Status: true, status: true },
-            },
-          },
-        },
       },
       orderBy: [{ level: "asc" }, { code: "asc" }],
     }),
+    prisma.$queryRaw<
+      Array<{
+        trackId: string;
+        totalCount: number;
+        pendingDeptCount: number;
+        tk1ApprovedCount: number;
+        passedCount: number;
+      }>
+    >`
+      SELECT
+        pg."trackId" AS "trackId",
+        COUNT(*)::int AS "totalCount",
+        COUNT(*) FILTER (WHERE td."tk1Status" = 'PENDING_DEPT_HEAD')::int AS "pendingDeptCount",
+        COUNT(*) FILTER (WHERE td."tk1Status" = 'APPROVED')::int AS "tk1ApprovedCount",
+        COUNT(*) FILTER (WHERE td."status" = 'PASSED')::int AS "passedCount"
+      FROM "ProjectGroup" pg
+      LEFT JOIN "TopicDefense" td ON td."groupId" = pg."id"
+      WHERE pg."trackId" IS NOT NULL
+      GROUP BY pg."trackId"
+    `,
     prisma.projectGroup.count(),
+    prisma.topicDefense.count({
+      where: { tk1Status: "PENDING_DEPT_HEAD" },
+    }),
     prisma.projectGroup.findMany({
       where: {
         topicDefense: { tk1Status: "PENDING_DEPT_HEAD" },
@@ -77,7 +94,8 @@ export default async function DeptHeadDashboardPage() {
     }),
   ]);
 
-  const pendingDeptHeadCount = pendingDeptHeadGroups.length;
+  const pendingDeptHeadCount = pendingDeptHeadTotalCount;
+  const trackStatsMap = new Map(trackGroupStats.map((s) => [s.trackId, s]));
 
   return (
     <div className="space-y-6">
@@ -202,16 +220,11 @@ export default async function DeptHeadDashboardPage() {
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-xs">
           {tracks.map((tr) => {
-            const countTotal = tr.groups.length;
-            const countPendingDept = tr.groups.filter(
-              (g) => g.topicDefense?.tk1Status === "PENDING_DEPT_HEAD"
-            ).length;
-            const countTk1Approved = tr.groups.filter(
-              (g) => g.topicDefense?.tk1Status === "APPROVED"
-            ).length;
-            const countPassed = tr.groups.filter(
-              (g) => g.topicDefense?.status === "PASSED"
-            ).length;
+            const stats = trackStatsMap.get(tr.id);
+            const countTotal = stats?.totalCount ?? 0;
+            const countPendingDept = stats?.pendingDeptCount ?? 0;
+            const countTk1Approved = stats?.tk1ApprovedCount ?? 0;
+            const countPassed = stats?.passedCount ?? 0;
 
             return (
               <div

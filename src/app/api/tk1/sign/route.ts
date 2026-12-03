@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
-import { getCurrentUser } from "@/lib/auth";
+import { getSessionUser } from "@/lib/auth";
 import { isDepartmentHeadUser, isGroupInstructor, isSuperAdmin } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import {
@@ -21,7 +21,7 @@ type SignStage =
   | "DEPT_HEAD_APPROVE";
 
 export async function POST(request: NextRequest) {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user) {
     return NextResponse.json({ error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" }, { status: 401 });
   }
@@ -56,12 +56,18 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "ไม่พบข้อมูลกลุ่มโครงงาน" }, { status: 404 });
     }
 
-    // Strict Server-Side Role & Ownership Authorization
+    // Strict Server-Side Role, Ownership & State Guards
     if (stage === "ADVISOR_ACCEPT") {
       if (group.advisorId !== user.id && !isSuperAdmin(user)) {
         return NextResponse.json(
           { error: "เฉพาะอาจารย์ที่ปรึกษาที่ได้รับการร้องขอเท่านั้นที่มีสิทธิ์ลงนามขั้นตอนนี้" },
           { status: 403 }
+        );
+      }
+      if (!isSuperAdmin(user) && (group.isLocked || group.status !== "PENDING_ADVISOR")) {
+        return NextResponse.json(
+          { error: "คำขอนี้ถูกดำเนินการไปแล้ว หรือสถานะกลุ่มมีการเปลี่ยนแปลง" },
+          { status: 409 }
         );
       }
     } else if (stage === "INSTRUCTOR_APPROVE") {
@@ -71,11 +77,23 @@ export async function POST(request: NextRequest) {
           { status: 403 }
         );
       }
+      if (!isSuperAdmin(user) && group.topicDefense?.tk1Status !== "PENDING_INSTRUCTOR") {
+        return NextResponse.json(
+          { error: "คำร้อง ทค.1 นี้ไม่ได้อยู่ในคิวรออาจารย์ประจำวิชาพิจารณา (อาจถูกยกเลิกหรือลงนามไปแล้ว)" },
+          { status: 409 }
+        );
+      }
     } else if (stage === "DEPT_HEAD_APPROVE") {
       if (!isDepartmentHeadUser(user) && !isSuperAdmin(user)) {
         return NextResponse.json(
           { error: "เฉพาะหัวหน้าแผนกวิชาหรือผู้ดูแลระบบเท่านั้นที่มีสิทธิ์ลงนามขั้นตอนนี้" },
           { status: 403 }
+        );
+      }
+      if (!isSuperAdmin(user) && group.topicDefense?.tk1Status !== "PENDING_DEPT_HEAD") {
+        return NextResponse.json(
+          { error: "คำร้อง ทค.1 นี้ไม่ได้อยู่ในคิวรอหัวหน้าแผนกพิจารณา (อาจถูกยกเลิกหรือลงนามไปแล้ว)" },
+          { status: 409 }
         );
       }
     }
@@ -193,18 +211,28 @@ export async function POST(request: NextRequest) {
 
     const now = new Date();
     const nextDefenseStatus = "WAITING_EXPERT";
+    const superAdmin = isSuperAdmin(user);
 
-    // Update DB atomically according to signing stage
+    // Update DB atomically with state guards to prevent TOCTOU races & duplicate signs
     if (stage === "ADVISOR_ACCEPT") {
-      await prisma.$transaction([
-        prisma.projectGroup.update({
-          where: { id: groupId },
+      const txResult = await prisma.$transaction(async (tx) => {
+        const updatedGroup = await tx.projectGroup.updateMany({
+          where: {
+            id: groupId,
+            ...(superAdmin
+              ? {}
+              : { advisorId: user.id, isLocked: false, status: "PENDING_ADVISOR" }),
+          },
           data: {
             status: "ADVISOR_ACCEPTED",
             isLocked: true,
           },
-        }),
-        prisma.topicDefense.upsert({
+        });
+        if (updatedGroup.count === 0) {
+          return { conflict: true };
+        }
+
+        await tx.topicDefense.upsert({
           where: { groupId },
           create: {
             groupId,
@@ -220,11 +248,22 @@ export async function POST(request: NextRequest) {
             tk1FileUrl: savedPdf.filePath,
             tk1SignedBackupUrl: savedPdf.filePath,
           },
-        }),
-        prisma.groupMember.deleteMany({
+        });
+
+        await tx.groupMember.deleteMany({
           where: { groupId, status: "PENDING" },
-        }),
-      ]);
+        });
+
+        return { conflict: false };
+      });
+
+      if (txResult.conflict) {
+        await deleteProtectedFile(savedPdf.filePath);
+        return NextResponse.json(
+          { error: "คำขอนี้ถูกดำเนินการไปแล้ว หรือสถานะกลุ่มมีการเปลี่ยนแปลง กรุณารีเฟรชหน้าจอ" },
+          { status: 409 }
+        );
+      }
 
       if (group.members.length > 0) {
         await prisma.notification.createMany({
@@ -237,8 +276,11 @@ export async function POST(request: NextRequest) {
         });
       }
     } else if (stage === "INSTRUCTOR_APPROVE") {
-      await prisma.topicDefense.update({
-        where: { groupId },
+      const updated = await prisma.topicDefense.updateMany({
+        where: {
+          groupId,
+          ...(superAdmin ? {} : { tk1Status: "PENDING_INSTRUCTOR" }),
+        },
         data: {
           tk1FileUrl: savedPdf.filePath,
           tk1SignedBackupUrl: savedPdf.filePath,
@@ -249,6 +291,13 @@ export async function POST(request: NextRequest) {
           status: "WAITING_TK1",
         },
       });
+      if (updated.count === 0) {
+        await deleteProtectedFile(savedPdf.filePath);
+        return NextResponse.json(
+          { error: "คำร้อง ทค.1 ถูกยกเลิกหรือดำเนินการไปแล้ว กรุณารีเฟรชหน้าจอ" },
+          { status: 409 }
+        );
+      }
 
       if (group.members.length > 0) {
         await prisma.notification.createMany({
@@ -261,8 +310,11 @@ export async function POST(request: NextRequest) {
         });
       }
     } else if (stage === "DEPT_HEAD_APPROVE") {
-      await prisma.topicDefense.update({
-        where: { groupId },
+      const updated = await prisma.topicDefense.updateMany({
+        where: {
+          groupId,
+          ...(superAdmin ? {} : { tk1Status: "PENDING_DEPT_HEAD" }),
+        },
         data: {
           tk1FileUrl: savedPdf.filePath,
           tk1SignedBackupUrl: savedPdf.filePath,
@@ -273,6 +325,13 @@ export async function POST(request: NextRequest) {
           status: nextDefenseStatus,
         },
       });
+      if (updated.count === 0) {
+        await deleteProtectedFile(savedPdf.filePath);
+        return NextResponse.json(
+          { error: "คำร้อง ทค.1 ถูกยกเลิกหรือดำเนินการไปแล้ว กรุณารีเฟรชหน้าจอ" },
+          { status: 409 }
+        );
+      }
 
       if (group.members.length > 0) {
         await prisma.notification.createMany({

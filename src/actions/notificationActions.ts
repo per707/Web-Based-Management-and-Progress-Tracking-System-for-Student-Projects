@@ -1,11 +1,11 @@
 "use server";
 
-import { getCurrentUser } from "@/lib/auth";
+import { getSessionUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
 
 export async function markNotificationReadAction(notificationId: string) {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user) return { error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" };
 
   await prisma.notification.updateMany({
@@ -23,7 +23,7 @@ export async function markNotificationReadAction(notificationId: string) {
 }
 
 export async function markAllNotificationsReadAction() {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user) return { error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" };
 
   await prisma.notification.updateMany({
@@ -41,7 +41,7 @@ export async function markAllNotificationsReadAction() {
 }
 
 export async function deleteNotificationAction(notificationId: string) {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user) return { error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" };
 
   await prisma.notification.deleteMany({
@@ -56,7 +56,7 @@ export async function deleteNotificationAction(notificationId: string) {
 }
 
 export async function clearAllNotificationsAction() {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user) return { error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" };
 
   await prisma.notification.deleteMany({

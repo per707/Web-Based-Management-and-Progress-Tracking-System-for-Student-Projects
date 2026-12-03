@@ -5,10 +5,16 @@ export const SESSION_COOKIE_NAME = "session_token";
 export const LEGACY_COOKIE_NAME = "session_user_id";
 
 // Minimum 32-byte secret for cryptographic HMAC-SHA256 operations
-const AUTH_SECRET =
-  process.env.AUTH_SECRET ||
-  process.env.SUPABASE_SERVICE_ROLE_KEY ||
-  "spm-default-development-secret-key-32-chars-long";
+const DEV_FALLBACK_SECRET = "spm-default-development-secret-key-32-chars-long";
+
+function getAuthSecret(): string {
+  const secret = process.env.AUTH_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (secret) return secret;
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("AUTH_SECRET is required in production");
+  }
+  return DEV_FALLBACK_SECRET;
+}
 
 /**
  * Hashes a plaintext password using bcrypt with salt rounds of 10.
@@ -57,7 +63,7 @@ export function createSessionToken(
   const expiresAt = Date.now() + maxAgeMs;
   const payload = `${userId}:${expiresAt}`;
   const signature = crypto
-    .createHmac("sha256", AUTH_SECRET)
+    .createHmac("sha256", getAuthSecret())
     .update(payload)
     .digest("hex");
 
@@ -91,7 +97,7 @@ export function verifySessionToken(token?: string | null): string | null {
 
   const payload = `${userId}:${expiresAtStr}`;
   const expectedSignature = crypto
-    .createHmac("sha256", AUTH_SECRET)
+    .createHmac("sha256", getAuthSecret())
     .update(payload)
     .digest("hex");
 

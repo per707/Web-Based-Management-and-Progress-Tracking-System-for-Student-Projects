@@ -18,8 +18,8 @@ interface AutoRefreshListenerProps {
  *   when the user is actively typing in an input/textarea/select, or when offline.
  */
 export function AutoRefreshListener({
-  intervalMs = 20_000,
-  minGapMs = 4_000,
+  intervalMs = 60_000,
+  minGapMs = 10_000,
 }: AutoRefreshListenerProps) {
   const router = useRouter();
   const lastRefreshRef = useRef<number>(Date.now());

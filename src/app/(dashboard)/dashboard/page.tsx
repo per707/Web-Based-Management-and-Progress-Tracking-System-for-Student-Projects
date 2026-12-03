@@ -179,7 +179,7 @@ export default async function DashboardPage() {
         include: {
           submissions: {
             where: { groupId: group.id },
-            include: { submittedBy: true },
+            include: { submittedBy: { select: { id: true, name: true } } },
           },
         },
       }),
@@ -198,7 +198,6 @@ export default async function DashboardPage() {
             in: [
               "CHANGES_REQUESTED_TIER1",
               "CHANGES_REQUESTED_TIER2",
-              "REVISION_REQUIRED",
             ],
           },
         },
@@ -1363,11 +1362,7 @@ export default async function DashboardPage() {
                       </div>
 
                       <Link
-                        href={
-                          latestFeedback.submission?.task?.code?.startsWith("CH")
-                            ? `/chapters/${latestFeedback.submission.task.code}`
-                            : "/tk2"
-                        }
+                        href={formatSubmissionActionUrl(latestFeedback.submission)}
                         className="font-semibold text-xs text-primary hover:underline inline-flex items-center gap-1"
                       >
                         <span>ดูข้อเสนอแนะทั้งหมด ({feedbacksCount})</span>

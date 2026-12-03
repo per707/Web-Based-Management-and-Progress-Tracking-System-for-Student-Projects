@@ -147,7 +147,10 @@ export default async function ProjectArchivePage({
     );
   }
 
-  if (user.role === "STUDENT" && !group.members.some((m: any) => m.userId === user.id)) {
+  if (
+    user.role === "STUDENT" &&
+    !group.members.some((m: any) => m.userId === user.id && m.status === "ACCEPTED")
+  ) {
     return (
       <div className="p-8 max-w-lg mx-auto text-center space-y-4">
         <div className="w-14 h-14 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center mx-auto border border-rose-200">
