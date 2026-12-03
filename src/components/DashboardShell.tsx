@@ -25,6 +25,7 @@ interface DashboardShellProps {
     expertInvitesPending?: number;
     instructorDefensePending?: number;
     deptHeadPending?: number;
+    assignmentsPending?: number;
   };
   children: React.ReactNode;
 }

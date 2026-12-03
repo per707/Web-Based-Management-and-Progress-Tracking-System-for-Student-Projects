@@ -30,16 +30,20 @@ model User {
   instructedTracks    CourseTrack[]             @relation("TrackInstructor")
   expertTopicDefenses TopicDefense[]            @relation("TopicDefenseExpert")
   defenseReviews      DefenseCommitteeReview[]  @relation("DefenseCommitteeReviewer")
-  submissionsCreated  Submission[]              @relation("SubmittedByUser")
-  feedbacks           Feedback[]     @relation("ReviewerFeedbacks")
-  announcements       Announcement[]
-  notifications       Notification[]
+  submissionsCreated    Submission[]              @relation("SubmittedByUser")
+  feedbacks             Feedback[]                @relation("ReviewerFeedbacks")
+  createdAssignments    CourseAssignment[]        @relation("AssignmentCreator")
+  assignmentSubmissions AssignmentSubmission[]    @relation("AssignmentSubmittedBy")
+  assignmentReviews     AssignmentSubmission[]    @relation("AssignmentReviewedBy")
+  announcements         Announcement[]
+  notifications         Notification[]
   
   createdAt           DateTime       @default(now())
   updatedAt           DateTime       @updatedAt
 
   @@index([role])
   @@index([programLevel, majorCode])
+  @@index([role, programLevel, majorCode, studentCode])
   @@index([isDepartmentHead])
 }
 
@@ -49,7 +53,7 @@ model ProjectGroup {
   titleTh             String
   titleEn             String?
   status              String         @default("FORMING") 
-  // FORMING, PENDING_ADVISOR, ADVISOR_ACCEPTED, TOPIC_DEFENSE_REQUESTED, TOPIC_DEFENSE_SCHEDULED, TOPIC_DEFENSE_PASSED, FINAL_DEFENSE_REQUESTED, FINAL_DEFENSE_PASSED
+  // FORMING, PENDING_ADVISOR, ADVISOR_ACCEPTED, TOPIC_DEFENSE_REQUESTED, TOPIC_DEFENSE_SCHEDULED, TOPIC_DEFENSE_PASSED, TOPIC_DEFENSE_REVISION, FINAL_DEFENSE_REQUESTED, FINAL_DEFENSE_PASSED
   isLocked            Boolean        @default(false)
 
   termId              String?
@@ -60,18 +64,22 @@ model ProjectGroup {
   advisorId           String?
   advisor             User?          @relation("GroupAdvisor", fields: [advisorId], references: [id], onDelete: SetNull)
 
-  members             GroupMember[]
-  topicDefense        TopicDefense?
-  submissions         Submission[]
+  members               GroupMember[]
+  topicDefense          TopicDefense?
+  submissions           Submission[]
+  assignmentSubmissions AssignmentSubmission[]
 
   createdAt           DateTime       @default(now())
   updatedAt           DateTime       @updatedAt
 
   @@index([advisorId, isLocked])
   @@index([advisorId, status])
+  @@index([advisorId, updatedAt(sort: Desc)])
   @@index([termId, trackId])
   @@index([trackId, status])
+  @@index([trackId, isLocked, updatedAt])
   @@index([status])
+  @@index([createdAt(sort: Desc)])
 }
 
 model GroupMember {
@@ -93,11 +101,11 @@ model TopicDefense {
   groupId                   String        @unique
   group                     ProjectGroup  @relation(fields: [groupId], references: [id], onDelete: Cascade)
   status                    String        @default("WAITING_TK1")
-  // WAITING_TK1, READY_FOR_SCHEDULE, WAITING_EXPERT, EXPERT_PENDING, EXPERT_ACCEPTED, INSTRUCTOR_REQUESTED, SCHEDULED, PASSED, CONDITIONAL_PASSED, REVISION_REQUIRED, MISSED
+  // WAITING_TK1, READY_FOR_SCHEDULE, WAITING_EXPERT, EXPERT_PENDING, EXPERT_ACCEPTED, INSTRUCTOR_REQUESTED, SCHEDULED, IN_PROGRESS, PASSED, CONDITIONAL_PASSED, REVISION_REQUIRED, MISSED
 
   // Stage 1: ทค.1 Topic Proposal 3-Approver Gate (Advisor auto-passed on lock -> Instructor -> Department Head)
   tk1Status                 String        @default("NOT_SUBMITTED")
-  // NOT_SUBMITTED, PENDING_INSTRUCTOR, CHANGES_REQUESTED_INSTRUCTOR, PENDING_DEPT_HEAD, CHANGES_REQUESTED_DEPT_HEAD, APPROVED
+  // NOT_SUBMITTED, PENDING_INSTRUCTOR, INSTRUCTOR_APPROVED, CHANGES_REQUESTED_INSTRUCTOR, PENDING_DEPT_HEAD, CHANGES_REQUESTED_DEPT_HEAD, APPROVED
   tk1FileUrl                String?
   tk1FileName               String?
   tk1SignedBackupUrl        String?
@@ -149,10 +157,8 @@ model TopicDefense {
   createdAt                 DateTime      @default(now())
   updatedAt                 DateTime      @updatedAt
 
-  @@index([status])
   @@index([status, scheduledDate])
   @@index([tk1Status])
-  @@index([expertId])
   @@index([expertId, expertStatus])
   @@index([scheduledDate])
 }
@@ -173,7 +179,6 @@ model DefenseCommitteeReview {
   updatedAt       DateTime     @updatedAt
 
   @@unique([defenseId, role])
-  @@index([defenseId])
   @@index([reviewerId])
 }
 
@@ -226,7 +231,6 @@ model WeeklyTk2Schedule {
   updatedAt           DateTime       @updatedAt
 
   @@unique([trackId, weekNumber])
-  @@index([trackId])
 }
 
 model Submission {
@@ -243,10 +247,13 @@ model Submission {
   fileName            String?
   fileSize            Int?
   fileType            String?
+  signedBackupUrl     String?
 
   submittedById       String?
   submittedBy         User?              @relation("SubmittedByUser", fields: [submittedById], references: [id], onDelete: SetNull)
+  firstSubmittedAt    DateTime?
   submittedAt         DateTime?
+  isLate              Boolean            @default(false)
 
   status              String             @default("DRAFT")
   // DRAFT, SUBMITTED_TIER1, CHANGES_REQUESTED_TIER1, SUBMITTED_TIER2, CHANGES_REQUESTED_TIER2, APPROVED, MISSED
@@ -276,7 +283,7 @@ model Feedback {
   createdAt           DateTime       @default(now())
 
   @@index([submissionId, createdAt(sort: Desc)])
-  @@index([reviewerId])
+  @@index([reviewerId, createdAt(sort: Desc)])
 }
 
 model Announcement {
@@ -289,8 +296,8 @@ model Announcement {
   createdAt           DateTime       @default(now())
   updatedAt           DateTime       @updatedAt
 
-  @@index([isPinned, createdAt])
-  @@index([authorId])
+  @@index([isPinned(sort: Desc), createdAt(sort: Desc)])
+  @@index([authorId, isPinned(sort: Desc), createdAt(sort: Desc)])
 }
 
 model ExamSchedule {
@@ -353,6 +360,7 @@ model CourseTrack {
 
   weeklySchedules       WeeklyTk2Schedule[]
   groups                ProjectGroup[]
+  assignments           CourseAssignment[]
 
   createdAt             DateTime            @default(now())
   updatedAt             DateTime            @updatedAt
@@ -360,4 +368,87 @@ model CourseTrack {
   @@unique([termId, code])
   @@index([termId, level])
   @@index([instructorId])
+}
+
+model CourseAssignment {
+  id           String                 @id @default(cuid())
+  trackId      String
+  track        CourseTrack            @relation(fields: [trackId], references: [id], onDelete: Cascade)
+  createdById  String?
+  createdBy    User?                  @relation("AssignmentCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  title        String
+  description  String?
+  dueDate      DateTime?
+
+  slots        AssignmentSlot[]
+  submissions  AssignmentSubmission[]
+
+  createdAt    DateTime               @default(now())
+  updatedAt    DateTime               @updatedAt
+
+  @@index([trackId, createdAt(sort: Desc)])
+  @@index([createdById])
+}
+
+model AssignmentSlot {
+  id           String               @id @default(cuid())
+  assignmentId String
+  assignment   CourseAssignment     @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  sequence     Int                  @default(1)
+  label        String
+  inputType    String               // "PDF" | "IMAGE" | "LINK"
+  isRequired   Boolean              @default(true)
+
+  items        AssignmentSlotItem[]
+
+  createdAt    DateTime             @default(now())
+  updatedAt    DateTime             @updatedAt
+
+  @@index([assignmentId, sequence])
+}
+
+model AssignmentSubmission {
+  id            String               @id @default(cuid())
+  assignmentId  String
+  assignment    CourseAssignment     @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  groupId       String
+  group         ProjectGroup         @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  status        String               @default("SUBMITTED") // "SUBMITTED" | "CHANGES_REQUESTED" | "APPROVED"
+  submittedById String?
+  submittedBy   User?                @relation("AssignmentSubmittedBy", fields: [submittedById], references: [id], onDelete: SetNull)
+  submittedAt   DateTime             @default(now())
+  reviewedById  String?
+  reviewedBy    User?                @relation("AssignmentReviewedBy", fields: [reviewedById], references: [id], onDelete: SetNull)
+  reviewedAt    DateTime?
+  reviewComment String?
+
+  items         AssignmentSlotItem[]
+
+  createdAt     DateTime             @default(now())
+  updatedAt     DateTime             @updatedAt
+
+  @@unique([assignmentId, groupId])
+  @@index([assignmentId, status])
+  @@index([groupId, status])
+  @@index([submittedById])
+  @@index([reviewedById])
+}
+
+model AssignmentSlotItem {
+  id           String               @id @default(cuid())
+  submissionId String
+  submission   AssignmentSubmission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  slotId       String
+  slot         AssignmentSlot       @relation(fields: [slotId], references: [id], onDelete: Cascade)
+  filePath     String?
+  fileName     String?
+  fileSize     Int?
+  fileType     String?
+  linkUrl      String?
+
+  createdAt    DateTime             @default(now())
+  updatedAt    DateTime             @updatedAt
+
+  @@unique([submissionId, slotId])
+  @@index([slotId])
 }

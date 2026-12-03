@@ -2,6 +2,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { getActiveTermWithTracks } from "@/lib/academic";
 import { getCachedTaskCategories } from "@/lib/masterData";
 import { getProgramLevelLabel, getMajorLabel } from "@/lib/permissions";
+import { getTopicDefensePassedAt } from "@/lib/tk2Deadline";
 import { prisma } from "@/lib/prisma";
 import { Tk2ClientView } from "@/components/Tk2ClientView";
 import { notFound } from "next/navigation";
@@ -26,7 +27,14 @@ export default async function Tk2Page() {
       select: {
         id: true,
         trackId: true,
-        topicDefense: { select: { status: true } },
+        topicDefense: {
+          select: {
+            status: true,
+            examinedAt: true,
+            conditionApprovedAt: true,
+            updatedAt: true,
+          },
+        },
         track: { select: { totalWeeks: true, level: true, majorName: true } },
       },
     });
@@ -85,7 +93,10 @@ export default async function Tk2Page() {
             filePath: true,
             fileName: true,
             fileSize: true,
+            signedBackupUrl: true,
+            firstSubmittedAt: true,
             submittedAt: true,
+            isLate: true,
             submittedBy: { select: { id: true, name: true } },
             feedbacks: {
               orderBy: { createdAt: "desc" },
@@ -129,6 +140,7 @@ export default async function Tk2Page() {
   }
 
   const isDefensePassed = activeGroup?.topicDefense?.status === "PASSED";
+  const defensePassedAt = getTopicDefensePassedAt(activeGroup?.topicDefense);
 
   return (
     <Tk2ClientView
@@ -136,6 +148,7 @@ export default async function Tk2Page() {
       groupId={activeGroup?.id || ""}
       userRole={user.role}
       isDefensePassed={isDefensePassed}
+      defensePassedAtIso={defensePassedAt ? defensePassedAt.toISOString() : null}
       totalWeeks={totalWeeks}
       trackLabel={trackLabel}
       schedules={schedules}

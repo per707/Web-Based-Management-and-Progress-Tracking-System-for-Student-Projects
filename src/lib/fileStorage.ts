@@ -28,6 +28,24 @@ export function isPngBuffer(buf: Uint8Array): boolean {
   );
 }
 
+export function isJpegBuffer(buf: Uint8Array): boolean {
+  return buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+}
+
+export function isWebpBuffer(buf: Uint8Array): boolean {
+  return (
+    buf.length >= 12 &&
+    buf[0] === 0x52 &&
+    buf[1] === 0x49 &&
+    buf[2] === 0x46 &&
+    buf[3] === 0x46 &&
+    buf[8] === 0x57 &&
+    buf[9] === 0x45 &&
+    buf[10] === 0x42 &&
+    buf[11] === 0x50
+  );
+}
+
 export async function saveProtectedBuffer(params: {
   buffer: Buffer | Uint8Array;
   prefix: string;
@@ -151,14 +169,17 @@ export async function saveProtectedUpload(params: {
   prefix: string;
   allowPptx?: boolean;
   pdfOnly?: boolean;
+  imageOnly?: boolean;
 }): Promise<{ filePath: string; fileName: string; fileSize: number; fileType: string } | { error: string }> {
-  const { file, prefix, allowPptx = false, pdfOnly = false } = params;
+  const { file, prefix, allowPptx = false, pdfOnly = false, imageOnly = false } = params;
 
   if (!file || file.size === 0) {
     return { error: "ไม่พบไฟล์ที่อัปโหลดหรือไฟล์มีขนาดเป็น 0" };
   }
 
-  const allowedExtensions = pdfOnly
+  const allowedExtensions = imageOnly
+    ? [".png", ".jpg", ".jpeg", ".webp"]
+    : pdfOnly
     ? [".pdf"]
     : allowPptx
     ? [".pdf", ".docx", ".pptx"]
@@ -167,8 +188,10 @@ export async function saveProtectedUpload(params: {
   const fileExt = path.extname(file.name).toLowerCase();
   if (!allowedExtensions.includes(fileExt)) {
     return {
-      error: pdfOnly
-        ? "แบบเสนอหัวข้อ ทค.1 รองรับเฉพาะไฟล์นามสกุล .pdf เท่านั้น (เพื่อใช้ลงนามอิเล็กทรอนิกส์บนระบบ)"
+      error: imageOnly
+        ? "รองรับเฉพาะไฟล์รูปภาพ .png, .jpg, .jpeg หรือ .webp เท่านั้น"
+        : pdfOnly
+        ? "รองรับเฉพาะไฟล์นามสกุล .pdf เท่านั้น"
         : allowPptx
         ? "อนุญาตเฉพาะไฟล์ .pdf, .docx หรือ .pptx เท่านั้น"
         : "อนุญาตเฉพาะไฟล์นามสกุล .pdf หรือ .docx เท่านั้น",
@@ -181,11 +204,23 @@ export async function saveProtectedUpload(params: {
 
   const arrayBuffer = await file.arrayBuffer();
   const fileBuffer = Buffer.from(arrayBuffer);
-  const headerBytes = fileBuffer.subarray(0, 4);
+  const headerBytes = fileBuffer.subarray(0, 12);
 
   if (fileExt === ".pdf") {
     if (!isPdfBuffer(headerBytes)) {
       return { error: "เนื้อหาของไฟล์ไม่ใช่รูปแบบ PDF ที่ถูกต้อง (MIME-Type Mismatch)" };
+    }
+  } else if (fileExt === ".png") {
+    if (!isPngBuffer(headerBytes)) {
+      return { error: "เนื้อหาของไฟล์ไม่ใช่รูปแบบรูปภาพ PNG ที่ถูกต้อง" };
+    }
+  } else if (fileExt === ".jpg" || fileExt === ".jpeg") {
+    if (!isJpegBuffer(headerBytes)) {
+      return { error: "เนื้อหาของไฟล์ไม่ใช่รูปแบบรูปภาพ JPEG ที่ถูกต้อง" };
+    }
+  } else if (fileExt === ".webp") {
+    if (!isWebpBuffer(headerBytes)) {
+      return { error: "เนื้อหาของไฟล์ไม่ใช่รูปแบบรูปภาพ WebP ที่ถูกต้อง" };
     }
   } else if (fileExt === ".docx" || fileExt === ".pptx") {
     const isZipOffice =
@@ -201,6 +236,12 @@ export async function saveProtectedUpload(params: {
   let uploadMimeType = file.type || "application/octet-stream";
   if (fileExt === ".pdf") {
     uploadMimeType = "application/pdf";
+  } else if (fileExt === ".png") {
+    uploadMimeType = "image/png";
+  } else if (fileExt === ".jpg" || fileExt === ".jpeg") {
+    uploadMimeType = "image/jpeg";
+  } else if (fileExt === ".webp") {
+    uploadMimeType = "image/webp";
   } else if (fileExt === ".docx") {
     uploadMimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
   } else if (fileExt === ".pptx") {

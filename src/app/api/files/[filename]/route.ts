@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getCurrentUser } from "@/lib/auth";
+import { getSessionUser } from "@/lib/auth";
 import { isDepartmentHeadUser, isSuperAdmin } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { supabaseAdmin, SUBMISSIONS_BUCKET, isLocalStorageDriver } from "@/lib/supabase";
@@ -11,7 +11,7 @@ export async function GET(
   { params }: { params: Promise<{ filename: string }> }
 ) {
   // 1. Authentication Check: reject any unauthenticated visitor immediately
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user) {
     return new NextResponse("Unauthorized: กรุณาเข้าสู่ระบบก่อนดาวน์โหลดหรือเปิดดูเอกสาร", {
       status: 401,
@@ -37,60 +37,44 @@ export async function GET(
     });
   }
 
-  // 2. Database Lookup: check saved personal signature, submission, OR topicDefense document
+  // 2. Database Lookup & 3. Authorization Check
   const safePath = `/api/files/${safeFilename}`;
-  const [signatureOwner, submission, defenseRecord] = await Promise.all([
-    prisma.user.findFirst({
+  let submission: {
+    id: string;
+    fileName: string | null;
+    filePath: string | null;
+    group: {
+      advisorId: string | null;
+      members: Array<{ userId: string }>;
+      track: { instructorId: string | null } | null;
+    };
+  } | null = null;
+  let defenseRecord: {
+    id: string;
+    expertId: string | null;
+    tk1FileName: string | null;
+    group: {
+      advisorId: string | null;
+      members: Array<{ userId: string }>;
+      track: { instructorId: string | null } | null;
+    };
+  } | null = null;
+  let assignmentItem: {
+    fileName: string | null;
+    submission: {
+      group: {
+        advisorId: string | null;
+        members: Array<{ userId: string }>;
+        track: { instructorId: string | null } | null;
+      };
+    };
+  } | null = null;
+
+  if (safeFilename.startsWith("sig_")) {
+    const signatureOwner = await prisma.user.findFirst({
       where: { savedSignatureUrl: safePath },
       select: { id: true },
-    }),
-    prisma.submission.findFirst({
-      where: {
-        OR: [
-          { filePath: safePath },
-          { filePath: `/uploads/${safeFilename}` },
-          { filePath: { contains: safeFilename } },
-        ],
-      },
-      select: {
-        id: true,
-        fileName: true,
-        filePath: true,
-        group: {
-          select: {
-            advisorId: true,
-            members: { select: { userId: true } },
-            track: { select: { instructorId: true } },
-          },
-        },
-      },
-    }),
-    prisma.topicDefense.findFirst({
-      where: {
-        OR: [
-          { tk1FileUrl: safePath },
-          { tk1SignedBackupUrl: safePath },
-          { presentationUrl: safePath },
-          { conditionFile: safePath },
-        ],
-      },
-      select: {
-        id: true,
-        expertId: true,
-        tk1FileName: true,
-        group: {
-          select: {
-            advisorId: true,
-            members: { select: { userId: true } },
-            track: { select: { instructorId: true } },
-          },
-        },
-      },
-    }),
-  ]);
-
-  // 3. Authorization Check
-  if (safeFilename.startsWith("sig_") || signatureOwner) {
+    });
     if (!signatureOwner || (signatureOwner.id !== user.id && !isSuperAdmin(user))) {
       return new NextResponse("Forbidden: ไม่สามารถเข้าถึงรูปลายเซ็นส่วนตัวของผู้อื่นได้", {
         status: 403,
@@ -98,9 +82,85 @@ export async function GET(
       });
     }
   } else {
-    const ownedGroup = submission?.group || defenseRecord?.group;
+    const [sub, def, asgItem] = await Promise.all([
+      prisma.submission.findFirst({
+        where: {
+          OR: [
+            { filePath: safePath },
+            { signedBackupUrl: safePath },
+            { filePath: `/uploads/${safeFilename}` },
+          ],
+        },
+        select: {
+          id: true,
+          fileName: true,
+          filePath: true,
+          group: {
+            select: {
+              advisorId: true,
+              members: {
+                where: { status: "ACCEPTED" },
+                select: { userId: true },
+              },
+              track: { select: { instructorId: true } },
+            },
+          },
+        },
+      }),
+      prisma.topicDefense.findFirst({
+        where: {
+          OR: [
+            { tk1FileUrl: safePath },
+            { tk1SignedBackupUrl: safePath },
+            { presentationUrl: safePath },
+            { conditionFile: safePath },
+          ],
+        },
+        select: {
+          id: true,
+          expertId: true,
+          tk1FileName: true,
+          group: {
+            select: {
+              advisorId: true,
+              members: {
+                where: { status: "ACCEPTED" },
+                select: { userId: true },
+              },
+              track: { select: { instructorId: true } },
+            },
+          },
+        },
+      }),
+      prisma.assignmentSlotItem.findFirst({
+        where: { filePath: safePath },
+        select: {
+          fileName: true,
+          submission: {
+            select: {
+              group: {
+                select: {
+                  advisorId: true,
+                  members: {
+                    where: { status: "ACCEPTED" },
+                    select: { userId: true },
+                  },
+                  track: { select: { instructorId: true } },
+                },
+              },
+            },
+          },
+        },
+      }),
+    ]);
+    submission = sub;
+    defenseRecord = def;
+    assignmentItem = asgItem;
+
+    const ownedGroup =
+      submission?.group || defenseRecord?.group || assignmentItem?.submission?.group;
     if (ownedGroup) {
-      const isStudentInGroup = ownedGroup.members.some((m: any) => m.userId === user.id);
+      const isStudentInGroup = ownedGroup.members.some((m) => m.userId === user.id);
       const isAdvisorOfGroup = ownedGroup.advisorId === user.id;
       const isInvitedExpert = defenseRecord?.expertId === user.id;
       const isTrackInstructor = ownedGroup.track?.instructorId === user.id;
@@ -185,12 +245,17 @@ export async function GET(
       contentType = "image/png";
     } else if (ext === ".jpg" || ext === ".jpeg") {
       contentType = "image/jpeg";
+    } else if (ext === ".webp") {
+      contentType = "image/webp";
     }
 
     const downloadRequested = request.nextUrl.searchParams.get("download") === "1";
     const disposition = downloadRequested ? "attachment" : "inline";
     const safeDisplayName = encodeURIComponent(
-      submission?.fileName || defenseRecord?.tk1FileName || decodedFilename
+      submission?.fileName ||
+        defenseRecord?.tk1FileName ||
+        assignmentItem?.fileName ||
+        decodedFilename
     );
 
     return new NextResponse(new Uint8Array(fileBuffer), {

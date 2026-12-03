@@ -1,15 +1,15 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { getCurrentUser } from "@/lib/auth";
-import { isGroupInstructor } from "@/lib/permissions";
+import { getSessionUser } from "@/lib/auth";
+import { isGroupInstructor, isSuperAdmin } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { supabaseAdmin, SUBMISSIONS_BUCKET, isLocalStorageDriver } from "@/lib/supabase";
 import fs from "node:fs/promises";
 import path from "node:path";
 
 export async function submitDeliverableAction(formData: FormData) {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user) {
     return { error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" };
   }
@@ -24,26 +24,33 @@ export async function submitDeliverableAction(formData: FormData) {
     return { error: "ข้อมูลกลุ่มหรือหัวข้องานไม่ถูกต้อง" };
   }
 
-  // Validate group membership
-  const isMember = user.groupMemberships.some(
-    (m) => m.groupId === groupId && m.status === "ACCEPTED"
-  );
-  if (!isMember && user.role !== "ADMIN") {
-    return { error: "คุณไม่มีสิทธิ์ส่งงานในกลุ่มนี้" };
-  }
-
-  // Fetch group and task to enforce backend gate rules
-  const group = await prisma.projectGroup.findUnique({
-    where: { id: groupId },
-    include: { topicDefense: true, track: true },
-  });
-  const task = await prisma.deliverableTask.findUnique({
-    where: { id: taskId },
-    include: { prerequisiteTask: true },
-  });
+  // Fetch group (with accepted membership check) and task in parallel
+  const [group, task] = await Promise.all([
+    prisma.projectGroup.findUnique({
+      where: { id: groupId },
+      include: {
+        topicDefense: true,
+        track: true,
+        members: {
+          where: { userId: user.id, status: "ACCEPTED" },
+          select: { id: true },
+        },
+      },
+    }),
+    prisma.deliverableTask.findUnique({
+      where: { id: taskId },
+      include: { prerequisiteTask: true },
+    }),
+  ]);
 
   if (!group || !task) {
     return { error: "ไม่พบข้อมูลกลุ่มหรือหัวข้องาน" };
+  }
+
+  // Validate group membership
+  const isMember = group.members.length > 0;
+  if (!isMember && !isSuperAdmin(user)) {
+    return { error: "คุณไม่มีสิทธิ์ส่งงานในกลุ่มนี้" };
   }
 
   // Gate 1: Topic Defense Rule
@@ -74,11 +81,18 @@ export async function submitDeliverableAction(formData: FormData) {
     return { error: "กรุณาเลือกไฟล์เอกสารที่ต้องการส่ง" };
   }
 
-  // Check file constraints: .pdf or .docx, max 25MB
-  const allowedExtensions = [".pdf", ".docx"];
+  const safeWeek = weekNumber || 0;
+
+  // Check file constraints: TK2 requires .pdf only (for digital signing); others allow .pdf or .docx, max 25MB
+  const allowedExtensions = safeWeek > 0 ? [".pdf"] : [".pdf", ".docx"];
   const fileExt = path.extname(file.name).toLowerCase();
   if (!allowedExtensions.includes(fileExt)) {
-    return { error: "อนุญาตเฉพาะไฟล์นามสกุล .pdf หรือ .docx เท่านั้น" };
+    return {
+      error:
+        safeWeek > 0
+          ? "แบบ ทค.2 รองรับเฉพาะไฟล์นามสกุล .pdf เท่านั้น (เพื่อใช้ลงนามอิเล็กทรอนิกส์บนระบบ)"
+          : "อนุญาตเฉพาะไฟล์นามสกุล .pdf หรือ .docx เท่านั้น",
+    };
   }
 
   const maxBytes = 25 * 1024 * 1024; // 25 MB
@@ -105,7 +119,7 @@ export async function submitDeliverableAction(formData: FormData) {
     // DOCX (Zip archive) Magic Bytes: PK\x03\x04 (P = 0x50, K = 0x4B, 0x03, 0x04)
     const isDocx =
       headerBytes[0] === 0x50 &&
-      headerBytes[1] === 0x4B &&
+      headerBytes[1] === 0x4b &&
       headerBytes[2] === 0x03 &&
       headerBytes[3] === 0x04;
     if (!isDocx) {
@@ -113,7 +127,7 @@ export async function submitDeliverableAction(formData: FormData) {
     }
   }
 
-  const safeWeek = weekNumber || 0;
+  let matchedScheduleId: string | null = null;
 
   // Gate 3: For TK2 weekly submissions (weekNumber > 0), verify schedule date range for this group's Track!
   if (safeWeek > 0) {
@@ -132,6 +146,7 @@ export async function submitDeliverableAction(formData: FormData) {
           weekNumber: safeWeek,
         },
       },
+      select: { id: true, startDate: true },
     });
     if (!schedule) {
       return { error: `ไม่พบตารางกำหนดการของสัปดาห์ที่ ${safeWeek}` };
@@ -142,9 +157,10 @@ export async function submitDeliverableAction(formData: FormData) {
         error: `ยังไม่ถึงกำหนดเวลาส่งรายงานของสัปดาห์ที่ ${safeWeek} (จะเปิดให้ส่งวันที่ ${new Date(schedule.startDate).toLocaleDateString("th-TH")})`,
       };
     }
+    matchedScheduleId = schedule.id;
   }
 
-  // Check existing submission: Enforce Unsubmit-Before-Overwrite rule
+  // Pre-check existing submission before heavy file upload I/O
   const existing = await prisma.submission.findUnique({
     where: {
       groupId_taskId_weekNumber: {
@@ -153,6 +169,7 @@ export async function submitDeliverableAction(formData: FormData) {
         weekNumber: safeWeek,
       },
     },
+    select: { status: true },
   });
 
   if (existing) {
@@ -249,40 +266,81 @@ export async function submitDeliverableAction(formData: FormData) {
   // Protected API route URL (authenticated & authorized only)
   const protectedFilePath = `/api/files/${storedFileName}`;
 
-  // If previous status was CHANGES_REQUESTED_TIER2, per rule 2-ก: loop back to Tier 1 advisor
-  const nextStatus = "SUBMITTED_TIER1";
+  // Lock submission row & upsert atomically to prevent concurrent overwrites or mid-review races
+  const now = new Date();
+  const txSubmit = await prisma.$transaction(async (tx) => {
+    const lockedRows = await tx.$queryRaw<
+      Array<{ id: string; status: string; firstSubmittedAt: Date | null }>
+    >`
+      SELECT id, status, "firstSubmittedAt" FROM "Submission"
+      WHERE "groupId" = ${groupId} AND "taskId" = ${taskId} AND "weekNumber" = ${safeWeek}
+      FOR UPDATE
+    `;
+    const locked = lockedRows[0];
+    if (locked) {
+      if (locked.status === "APPROVED") {
+        return { error: "งานนี้ได้รับการอนุมัติผ่านสมบูรณ์แล้ว ไม่สามารถส่งไฟล์ทับได้" };
+      }
+      if (locked.status === "SUBMITTED_TIER1") {
+        return {
+          error: "งานนี้อยู่ในคิวรออาจารย์ที่ปรึกษาพิจารณา หากต้องการเปลี่ยนไฟล์ใหม่ กรุณากดยกเลิกการส่งก่อน",
+        };
+      }
+      if (locked.status === "SUBMITTED_TIER2") {
+        return {
+          error: "งานนี้ผ่านการพิจารณาจากอาจารย์ที่ปรึกษาแล้ว และกำลังรออาจารย์ประจำวิชาอนุมัติ ไม่สามารถส่งไฟล์ทับได้",
+        };
+      }
+    }
 
-  // Upsert submission (Single Submission Box Overwrite)
-  await prisma.submission.upsert({
-    where: {
-      groupId_taskId_weekNumber: {
+    // If advisor (Tier 1) already approved and instructor (Tier 2) requested changes,
+    // resubmit directly to Tier 2 instructor without restarting at Tier 1.
+    const nextStatus =
+      locked?.status === "CHANGES_REQUESTED_TIER2"
+        ? "SUBMITTED_TIER2"
+        : "SUBMITTED_TIER1";
+
+    await tx.submission.upsert({
+      where: {
+        groupId_taskId_weekNumber: {
+          groupId,
+          taskId,
+          weekNumber: safeWeek,
+        },
+      },
+      update: {
+        weeklyScheduleId: matchedScheduleId,
+        filePath: protectedFilePath,
+        fileName: file.name,
+        fileSize: file.size,
+        fileType: file.type || "application/octet-stream",
+        submittedById: user.id,
+        submittedAt: now,
+        ...(locked?.firstSubmittedAt ? {} : { firstSubmittedAt: now }),
+        status: nextStatus,
+      },
+      create: {
         groupId,
         taskId,
         weekNumber: safeWeek,
+        weeklyScheduleId: matchedScheduleId,
+        filePath: protectedFilePath,
+        fileName: file.name,
+        fileSize: file.size,
+        fileType: file.type || "application/octet-stream",
+        submittedById: user.id,
+        firstSubmittedAt: now,
+        submittedAt: now,
+        status: nextStatus,
       },
-    },
-    update: {
-      filePath: protectedFilePath,
-      fileName: file.name,
-      fileSize: file.size,
-      fileType: file.type || "application/octet-stream",
-      submittedById: user.id,
-      submittedAt: new Date(),
-      status: nextStatus,
-    },
-    create: {
-      groupId,
-      taskId,
-      weekNumber: safeWeek,
-      filePath: protectedFilePath,
-      fileName: file.name,
-      fileSize: file.size,
-      fileType: file.type || "application/octet-stream",
-      submittedById: user.id,
-      submittedAt: new Date(),
-      status: nextStatus,
-    },
+    });
+
+    return { success: true, nextStatus };
   });
+
+  if ("error" in txSubmit && txSubmit.error) {
+    return txSubmit;
+  }
 
   // Teachers rely on live sidebar queue badges (SUBMITTED_TIER1 count) rather than bell notifications
 
@@ -291,7 +349,7 @@ export async function submitDeliverableAction(formData: FormData) {
 }
 
 export async function unsubmitDeliverableAction(submissionId: string) {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user) return { error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" };
 
   const txResult = await prisma.$transaction(async (tx) => {
@@ -350,7 +408,7 @@ export async function reviewSubmissionAction(params: {
   action: "APPROVE" | "REQUEST_CHANGES";
   comment?: string;
 }) {
-  const user = await getCurrentUser();
+  const user = await getSessionUser();
   if (!user) return { error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" };
 
   const { submissionId, action, comment } = params;
@@ -370,7 +428,10 @@ export async function reviewSubmissionAction(params: {
       where: { id: submissionId },
       include: {
         group: {
-          include: { members: true, track: true },
+          include: {
+            members: { where: { status: "ACCEPTED" } },
+            track: true,
+          },
         },
         task: true,
       },
@@ -477,12 +538,19 @@ export async function reviewSubmissionAction(params: {
 
   // Create notifications for group members (Students only; teachers use live sidebar queue badges)
   if (submission.group?.members?.length > 0) {
+    const taskLink =
+      submission.weekNumber > 0
+        ? "/tk2"
+        : submission.task?.code?.startsWith("APP_")
+        ? `/appendix/${submission.task.code}`
+        : `/chapters/${submission.task?.code}`;
+
     await prisma.notification.createMany({
       data: submission.group.members.map((m: any) => ({
         userId: m.userId,
         title: notifTitle,
         message: notifMsg,
-        link: submission.weekNumber > 0 ? "/tk2" : `/chapters/${submission.task?.code}`,
+        link: taskLink,
       })),
     });
   }

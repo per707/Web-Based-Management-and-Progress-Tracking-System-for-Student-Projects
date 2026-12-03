@@ -13,6 +13,7 @@ import {
   Users,
   CalendarCheck,
   ClipboardList,
+  ClipboardCheck,
   SlidersHorizontal,
   Home,
   Lock,
@@ -51,6 +52,7 @@ interface SidebarProps {
     expertInvitesPending?: number;
     instructorDefensePending?: number;
     deptHeadPending?: number;
+    assignmentsPending?: number;
   };
   mobileOpen?: boolean;
   mobileDrawerVisible?: boolean;
@@ -522,6 +524,16 @@ export function Sidebar({
                       isMobile
                     )}
 
+                    {/* Course Assignments / Quiz */}
+                    {renderNavLink(
+                      "/assignments",
+                      "สอบย่อย",
+                      ClipboardCheck,
+                      renderNumericBadge(badgeCounts?.assignmentsPending ?? 0, "bg-rose-500"),
+                      false,
+                      isMobile
+                    )}
+
                     {/* Appendix */}
                     {!compactRail ? (
                       <div>
@@ -640,6 +652,15 @@ export function Sidebar({
                               <Lock className="w-3 h-3" />
                             </Link>
                             <Link
+                              href="/assignments"
+                              prefetch={LINK_PREFETCH}
+                              onClick={() => isMobile && handleMobileNavigate("/assignments")}
+                              className="flex items-center justify-between px-3 min-h-[34px] rounded-full text-xs text-ink-muted hover:text-ink hover:bg-surface-tonal transition"
+                            >
+                              <span>สอบย่อย</span>
+                              <Lock className="w-3 h-3" />
+                            </Link>
+                            <Link
                               href={`/appendix/${appendixCategory?.tasks?.[0]?.code || "APP_ABSTRACT_TH"}`}
                               prefetch={LINK_PREFETCH}
                               onClick={() =>
@@ -734,6 +755,14 @@ export function Sidebar({
                   false,
                   isMobile
                 )}
+                {renderNavLink(
+                  "/assignments",
+                  "สอบย่อย",
+                  ClipboardCheck,
+                  renderNumericBadge(badgeCounts?.assignmentsPending ?? 0, "bg-emerald-600"),
+                  false,
+                  isMobile
+                )}
                 {renderNavLink("/projects", "คลังโครงงานในสาขา", FolderOpen, null, false, isMobile)}
                 {renderNavLink("/instructor/schedule", "ตั้งค่ารอบ ทค.2", SlidersHorizontal, null, false, isMobile)}
               </>
@@ -746,6 +775,7 @@ export function Sidebar({
                 {renderNavLink("/admin/teachers", "รายชื่อคณาจารย์", GraduationCap, null, false, isMobile)}
                 {renderNavLink("/projects", "คลังโครงงาน", FolderOpen, null, false, isMobile)}
                 {renderNavLink("/defense", "ทค.1 & สอบหัวข้อ", CalendarCheck, null, false, isMobile)}
+                {renderNavLink("/assignments", "สอบย่อย", ClipboardCheck, null, false, isMobile)}
                 {renderNavLink("/instructor/schedule", "ตั้งค่ารอบ ทค.2", SlidersHorizontal, null, false, isMobile)}
               </>
             )}

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { createPortal } from "react-dom";
 import { submitDeliverableAction, unsubmitDeliverableAction } from "@/actions/submissionActions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { PdfDocumentViewer } from "@/components/PdfDocumentViewer";
@@ -31,6 +32,11 @@ interface SubmissionBoxProps {
   lockReason?: string;
   currentSubmission: any;
   userRole: string;
+  pdfOnly?: boolean;
+  lateBannerText?: string | null;
+  signedBackupUrl?: string | null;
+  requiresSignedConfirm?: boolean;
+  isMarkedLate?: boolean;
 }
 
 export function SubmissionBox({
@@ -42,6 +48,11 @@ export function SubmissionBox({
   lockReason,
   currentSubmission,
   userRole,
+  pdfOnly = false,
+  lateBannerText = null,
+  signedBackupUrl = null,
+  requiresSignedConfirm = false,
+  isMarkedLate = false,
 }: SubmissionBoxProps) {
   const [file, setFile] = useState<File | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -49,6 +60,7 @@ export function SubmissionBox({
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const [showUnsubmitConfirm, setShowUnsubmitConfirm] = useState(false);
+  const [signedPreserveConfirmed, setSignedPreserveConfirmed] = useState(false);
   const [isPending, startTransition] = useTransition();
 
   const status = currentSubmission?.status || "DRAFT";
@@ -70,9 +82,13 @@ export function SubmissionBox({
 
     const lastDot = selected.name.lastIndexOf(".");
     const ext = lastDot >= 0 ? selected.name.substring(lastDot).toLowerCase() : "";
-    const allowed = [".pdf", ".docx"];
+    const allowed = pdfOnly ? [".pdf"] : [".pdf", ".docx"];
     if (!allowed.includes(ext)) {
-      setErrorMsg("อนุญาตเฉพาะไฟล์ .pdf หรือ .docx เท่านั้น");
+      setErrorMsg(
+        pdfOnly
+          ? "อนุญาตเฉพาะไฟล์ .pdf เท่านั้น เพื่อรองรับการลงนามอิเล็กทรอนิกส์"
+          : "อนุญาตเฉพาะไฟล์ .pdf หรือ .docx เท่านั้น"
+      );
       setFile(null);
       return;
     }
@@ -103,6 +119,10 @@ export function SubmissionBox({
       setErrorMsg("กรุณาเลือกไฟล์เอกสารก่อนกดส่ง");
       return;
     }
+    if (requiresSignedConfirm && !signedPreserveConfirmed) {
+      setErrorMsg("กรุณาติ๊กยืนยันว่าไฟล์ที่ส่งใหม่ยังคงลายเซ็นอาจารย์ที่ปรึกษาครบถ้วนแล้ว");
+      return;
+    }
 
     const formData = new FormData();
     formData.append("taskId", taskId);
@@ -117,8 +137,13 @@ export function SubmissionBox({
       if (res?.error) {
         setErrorMsg(res.error);
       } else {
-        setSuccessMsg("ส่งงานเรียบร้อยแล้ว และนำเข้าสู่คิวรอตรวจของอาจารย์");
+        setSuccessMsg(
+          status === "CHANGES_REQUESTED_TIER2"
+            ? "ส่งไฟล์แก้ไขเรียบร้อยแล้ว ระบบส่งตรงกลับไปยังอาจารย์ประจำวิชาพิจารณา"
+            : "ส่งงานเรียบร้อยแล้ว และนำเข้าสู่คิวรอตรวจของอาจารย์"
+        );
         setFile(null);
+        setSignedPreserveConfirmed(false);
       }
     });
   };
@@ -174,29 +199,60 @@ export function SubmissionBox({
       {/* Box Header */}
       <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-hairline">
         <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-base sm:text-lg font-bold text-ink">{taskTitle}</h3>
-            {weekNumber && (
-              <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200">
-                สัปดาห์ที่ {weekNumber}
-              </span>
-            )}
-          </div>
-          <p className="text-xs text-ink-muted mt-0.5">
-            อัปโหลดไฟล์ใหม่จะเขียนทับไฟล์เดิมในกล่องนี้โดยอัตโนมัติ
-          </p>
+          <h3 className="text-base sm:text-lg font-bold text-ink">{taskTitle}</h3>
+          {!isApproved && (
+            <p className="text-xs text-ink-muted mt-0.5">
+              อัปโหลดไฟล์ใหม่จะเขียนทับไฟล์เดิมในกล่องนี้โดยอัตโนมัติ
+            </p>
+          )}
         </div>
 
         {/* Status Badge */}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <span
             className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border ${badge.colorClass}`}
           >
-            <span className={`w-2 h-2 rounded-full ${badge.dotColorClass}`} />
+            <span className={`w-2 h-2 rounded-full shrink-0 ${badge.dotColorClass}`} />
             {badge.label}
           </span>
+          {isApproved && isMarkedLate && (
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+              บันทึกว่าส่งล่าช้า
+            </span>
+          )}
         </div>
       </div>
+
+      {lateBannerText && !isApproved && (
+        <div className="mt-4 p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2">
+          <Clock className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
+          <span>{lateBannerText}</span>
+        </div>
+      )}
+
+      {requiresSignedConfirm && signedBackupUrl && !isApproved && !isSubmittedWaitingReview && (
+        <div className="mt-4 p-4 rounded-xl bg-amber-50/80 border border-amber-300 text-xs text-amber-950 space-y-2.5">
+          <div className="flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <strong className="font-bold block">
+                กรุณาใช้ไฟล์ฉบับที่มีลายเซ็นอาจารย์ที่ปรึกษานำไปแก้ไขต่อ
+              </strong>
+              <p className="text-[11px] text-amber-900 leading-relaxed">
+                เอกสารนี้ผ่านการลงนามจากอาจารย์ที่ปรึกษาแล้ว หากยังไม่ได้เก็บไฟล์ที่มีลายเซ็นไว้ สามารถกดดาวน์โหลดด้านล่างก่อนส่งไฟล์ใหม่กลับให้อาจารย์ประจำวิชาตรวจโดยตรง
+              </p>
+            </div>
+          </div>
+          <a
+            href={signedBackupUrl}
+            download={`TK2_signed_${weekNumber || "doc"}.pdf`}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold text-amber-900 bg-white hover:bg-amber-100 border border-amber-300 transition-colors"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>ดาวน์โหลดไฟล์ที่มีลายเซ็นที่ปรึกษา</span>
+          </a>
+        </div>
+      )}
 
       {/* Latest Submitter and File details */}
       {currentSubmission?.filePath && (
@@ -206,9 +262,12 @@ export function SubmissionBox({
               <FileCheck2 className="w-5 h-5" />
             </div>
             <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div className="min-w-0 flex-1">
-                  <span className="text-sm font-bold text-ink break-all select-all">
+                  <span
+                    title={currentSubmission.fileName || "ไฟล์เอกสารที่ส่ง"}
+                    className="block text-sm font-bold text-ink truncate"
+                  >
                     {currentSubmission.fileName || "ไฟล์เอกสารที่ส่ง"}
                   </span>
                 </div>
@@ -234,7 +293,7 @@ export function SubmissionBox({
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-1.5 text-xs text-ink-muted">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1.5 text-xs text-ink-muted">
                 <span className="flex items-center gap-1">
                   <UserCheck className="w-3.5 h-3.5 text-ink-muted shrink-0" />
                   ส่งล่าสุดโดย:{" "}
@@ -247,35 +306,36 @@ export function SubmissionBox({
                   วัน–เวลาที่ส่ง:{" "}
                   <strong className="text-ink-secondary">
                     {currentSubmission.submittedAt
-                      ? new Date(currentSubmission.submittedAt).toLocaleString("th-TH", {
+                      ? `${new Date(currentSubmission.submittedAt).toLocaleString("th-TH", {
                           dateStyle: "medium",
                           timeStyle: "short",
-                        })
+                        })} น.`
                       : "-"}
                   </strong>
+                  <span className="text-slate-300" aria-hidden="true">
+                    •
+                  </span>
+                  <span className="font-mono tabular-nums text-ink-secondary">
+                    {(currentSubmission.fileSize / 1024 / 1024).toFixed(2)} MB
+                  </span>
                 </span>
               </div>
             </div>
           </div>
 
-          <div className="flex items-center justify-between pt-2.5 border-t border-hairline/70">
-            <div>
-              {canUnsubmit && (
-                <button
-                  type="button"
-                  onClick={handleUnsubmit}
-                  disabled={isPending}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 transition-colors cursor-pointer disabled:opacity-50"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>ยกเลิกการส่ง</span>
-                </button>
-              )}
+          {canUnsubmit && (
+            <div className="flex items-center pt-2.5 border-t border-hairline/70">
+              <button
+                type="button"
+                onClick={handleUnsubmit}
+                disabled={isPending}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>ยกเลิกการส่ง</span>
+              </button>
             </div>
-            <div className="text-xs text-ink-muted font-mono bg-surface px-2.5 py-1 rounded-lg border border-hairline ml-auto">
-              {(currentSubmission.fileSize / 1024 / 1024).toFixed(2)} MB
-            </div>
-          </div>
+          )}
         </div>
       )}
 
@@ -360,7 +420,7 @@ export function SubmissionBox({
             >
               <input
                 type="file"
-                accept=".pdf,.docx"
+                accept={pdfOnly ? ".pdf" : ".pdf,.docx"}
                 onChange={handleFileChange}
                 disabled={isPending}
                 className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
@@ -378,24 +438,42 @@ export function SubmissionBox({
                   <span className="text-primary underline">คลิกเพื่อเลือกไฟล์</span>
                 </p>
                 <p className="text-xs text-ink-muted mt-1">
-                  รองรับเฉพาะ .pdf และ .docx (ขนาดไม่เกิน 25 MB)
+                  {pdfOnly
+                    ? "รองรับเฉพาะไฟล์ .pdf เท่านั้น (ขนาดไม่เกิน 25 MB)"
+                    : "รองรับเฉพาะ .pdf และ .docx (ขนาดไม่เกิน 25 MB)"}
                 </p>
               </div>
             </div>
+          )}
+
+          {requiresSignedConfirm && (
+            <label className="mt-3 p-3 rounded-xl bg-amber-50/70 border border-amber-200 flex items-start gap-2.5 text-xs text-amber-950 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={signedPreserveConfirmed}
+                onChange={(e) => setSignedPreserveConfirmed(e.target.checked)}
+                className="mt-0.5 rounded border-amber-400 text-primary focus:ring-primary"
+              />
+              <span className="font-medium leading-relaxed">
+                ยืนยันว่าไฟล์ PDF ที่อัปโหลดใหม่ยังคงลายเซ็นอาจารย์ที่ปรึกษาครบถ้วนแล้ว
+              </span>
+            </label>
           )}
 
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mt-4">
             <p className="text-xs text-ink-muted flex items-start gap-1.5 leading-relaxed">
               <Info className="w-4 h-4 shrink-0 mt-0.5 text-ink-muted" />
               <span>
-                {currentSubmission?.filePath
+                {status === "CHANGES_REQUESTED_TIER2"
+                  ? "เมื่อส่งไฟล์แก้ไขแล้ว เอกสารจะส่งตรงกลับไปยังอาจารย์ประจำวิชาทันที (ไม่ต้องรอที่ปรึกษาตรวจซ้ำ)"
+                  : currentSubmission?.filePath
                   ? "การกดส่งจะเขียนทับไฟล์เดิมในกล่องนี้ และส่งเข้าสู่คิวพิจารณาของอาจารย์"
                   : "เมื่อกดส่ง เอกสารจะถูกส่งให้อาจารย์ที่ปรึกษาพิจารณากลั่นกรองขั้นต้น"}
               </span>
             </p>
             <button
               type="submit"
-              disabled={!file || isPending}
+              disabled={!file || isPending || (requiresSignedConfirm && !signedPreserveConfirmed)}
               className="w-full sm:w-auto px-5 py-2.5 rounded-xl text-sm font-semibold text-white bg-primary hover:bg-primary-hover active:scale-[0.98] disabled:bg-slate-100 disabled:text-slate-400 disabled:shadow-none disabled:active:scale-100 disabled:cursor-not-allowed shadow-xs transition-all cursor-pointer shrink-0"
             >
               {isPending
@@ -411,15 +489,16 @@ export function SubmissionBox({
       {/* Preview Modal */}
       {isPreviewOpen &&
         currentSubmission?.filePath &&
+        typeof document !== "undefined" &&
         (() => {
           const isPdf = Boolean(
             currentSubmission.filePath.toLowerCase().split("?")[0].endsWith(".pdf") ||
               currentSubmission.fileName?.toLowerCase().endsWith(".pdf")
           );
-          return (
+          return createPortal(
             <div
               onClick={() => setIsPreviewOpen(false)}
-              className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/60 backdrop-blur-xs"
+              className="fixed inset-0 z-[60] flex items-center justify-center p-2 sm:p-4 bg-slate-900/60 backdrop-blur-xs"
             >
               <div
                 onClick={(e) => e.stopPropagation()}
@@ -516,7 +595,8 @@ export function SubmissionBox({
                   </div>
                 )}
               </div>
-            </div>
+            </div>,
+            document.body
           );
         })()}
     </div>

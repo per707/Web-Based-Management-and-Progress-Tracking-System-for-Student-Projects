@@ -7,6 +7,8 @@ import { ClipboardList, ShieldCheck, BookOpen, Calendar, Layers } from "lucide-r
 interface ReviewQueueClientViewProps {
   submissions: any[];
   currentTier: 1 | 2;
+  signerName?: string;
+  serverNowMs?: number;
   tierTitle: string;
   tierSubtitle: string;
   tierTag: string;
@@ -16,6 +18,8 @@ interface ReviewQueueClientViewProps {
 export function ReviewQueueClientView({
   submissions = [],
   currentTier,
+  signerName = "",
+  serverNowMs,
   tierTitle,
   tierSubtitle,
   tierTag,
@@ -166,7 +170,13 @@ export function ReviewQueueClientView({
       ) : (
         <div className="space-y-4">
           {filteredSubmissions.map((sub) => (
-            <ReviewCard key={sub.id} submission={sub} currentTier={currentTier} />
+            <ReviewCard
+              key={sub.id}
+              submission={sub}
+              currentTier={currentTier}
+              signerName={signerName}
+              serverNowMs={serverNowMs}
+            />
           ))}
         </div>
       )}

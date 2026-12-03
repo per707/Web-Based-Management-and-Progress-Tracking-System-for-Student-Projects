@@ -34,6 +34,7 @@ export default async function DashboardLayout({
     expertInvitesPending,
     instructorDefensePending,
     deptHeadPending,
+    assignmentsPending,
     previewGroup,
     allSubmissions,
   ] = await Promise.all([
@@ -139,6 +140,28 @@ export default async function DashboardLayout({
           where: { tk1Status: "PENDING_DEPT_HEAD" },
         })
       : Promise.resolve(0),
+    user.role === "INSTRUCTOR"
+      ? prisma.assignmentSubmission.count({
+          where: {
+            status: "SUBMITTED",
+            assignment: { track: { instructorId: user.id } },
+          },
+        })
+      : user.role === "STUDENT" &&
+        studentOrAdvisorGroup?.trackId &&
+        studentOrAdvisorGroup?.topicDefense?.status === "PASSED"
+      ? prisma.courseAssignment.count({
+          where: {
+            trackId: studentOrAdvisorGroup.trackId,
+            submissions: {
+              none: {
+                groupId: studentOrAdvisorGroup.id,
+                status: { in: ["SUBMITTED", "APPROVED"] },
+              },
+            },
+          },
+        })
+      : Promise.resolve(0),
     user.role === "INSTRUCTOR" || user.role === "ADMIN"
       ? prisma.projectGroup.findFirst({
           where:
@@ -201,6 +224,7 @@ export default async function DashboardLayout({
         expertInvitesPending,
         instructorDefensePending,
         deptHeadPending,
+        assignmentsPending,
       }}
     >
       <AutoRefreshListener />

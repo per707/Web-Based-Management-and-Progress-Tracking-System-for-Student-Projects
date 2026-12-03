@@ -33,6 +33,11 @@ export type Tk1SignStage =
   | "INSTRUCTOR_APPROVE"
   | "DEPT_HEAD_APPROVE";
 
+export type PdfSignStage =
+  | Tk1SignStage
+  | "TK2_ADVISOR_SIGN"
+  | "TK2_INSTRUCTOR_SIGN";
+
 interface PdfSignerModalProps {
   open: boolean;
   onClose: () => void;
@@ -41,13 +46,19 @@ interface PdfSignerModalProps {
   groupCode?: string | null;
   projectTitle?: string;
   pdfUrl: string;
-  stage: Tk1SignStage;
+  stage: PdfSignStage;
   signerName: string;
   defaultComment?: string;
+  endpoint?: string;
+  submissionId?: string;
+  documentTitle?: string;
+  showLateToggle?: boolean;
+  defaultIsLate?: boolean;
+  lateHintText?: string;
 }
 
 const STAGE_META: Record<
-  Tk1SignStage,
+  PdfSignStage,
   { badge: string; title: string; submitLabel: string }
 > = {
   ADVISOR_ACCEPT: {
@@ -65,6 +76,16 @@ const STAGE_META: Record<
     title: "ลงนามอนุมัติขั้นสุดท้ายแบบ ทค.1 (หัวหน้าแผนก)",
     submitLabel: "ประทับลายเซ็นและอนุมัติครบ 3/3",
   },
+  TK2_ADVISOR_SIGN: {
+    badge: "ขั้นที่ 1 • อาจารย์ที่ปรึกษา",
+    title: "ลงนามเห็นชอบแบบ ทค.2",
+    submitLabel: "ประทับลายเซ็นและส่งต่อ",
+  },
+  TK2_INSTRUCTOR_SIGN: {
+    badge: "ขั้นที่ 2 • อาจารย์ประจำวิชา",
+    title: "ลงนามอนุมัติแบบ ทค.2",
+    submitLabel: "ประทับลายเซ็นและอนุมัติ",
+  },
 };
 
 export function PdfSignerModal({
@@ -78,6 +99,12 @@ export function PdfSignerModal({
   stage,
   signerName,
   defaultComment = "",
+  endpoint = "/api/tk1/sign",
+  submissionId,
+  documentTitle,
+  showLateToggle = false,
+  defaultIsLate = false,
+  lateHintText,
 }: PdfSignerModalProps) {
   const router = useRouter();
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
@@ -106,6 +133,7 @@ export function PdfSignerModal({
   const [customTextInput, setCustomTextInput] = useState<string>(
     defaultComment || "อนุมัติตามเสนอ"
   );
+  const [isLateChecked, setIsLateChecked] = useState<boolean>(defaultIsLate);
 
   // Load teacher's saved signature & PDF when modal opens
   useEffect(() => {
@@ -119,6 +147,7 @@ export function PdfSignerModal({
     setNameInput(`(${signerName})`);
     setDateInput(getThaiDateText());
     setCustomTextInput(defaultComment || "อนุมัติตามเสนอ");
+    setIsLateChecked(defaultIsLate);
 
     const init = async () => {
       setIsLoadingPdf(true);
@@ -138,10 +167,10 @@ export function PdfSignerModal({
           }
         }
 
-        // 2. Fetch current group PDF from protected route
+        // 2. Fetch current PDF from protected route
         const pdfRes = await fetch(pdfUrl, { cache: "no-store" });
         if (!pdfRes.ok) {
-          throw new Error("ไม่สามารถเปิดไฟล์ PDF แบบ ทค.1 ของกลุ่มนี้ได้");
+          throw new Error("ไม่สามารถเปิดไฟล์ PDF ของกลุ่มนี้ได้");
         }
         const pdfArrayBuf = await pdfRes.arrayBuffer();
 
@@ -181,7 +210,7 @@ export function PdfSignerModal({
       }
       setPdfDoc(null);
     };
-  }, [open, pdfUrl, signerName, defaultComment]);
+  }, [open, pdfUrl, signerName, defaultComment, defaultIsLate]);
 
   // Revoke preview blob URL whenever it changes or component unmounts
   useEffect(() => {
@@ -267,9 +296,15 @@ export function PdfSignerModal({
   const buildSignFormData = (preview: boolean) => {
     const fd = new FormData();
     fd.append("groupId", groupId);
+    if (submissionId) {
+      fd.append("submissionId", submissionId);
+    }
     fd.append("stage", stage);
     fd.append("placements", JSON.stringify(placements));
     fd.append("saveSignature", String(saveForFuture));
+    if (showLateToggle) {
+      fd.append("isLate", String(isLateChecked));
+    }
     if (preview) {
       fd.append("preview", "true");
     }
@@ -291,7 +326,7 @@ export function PdfSignerModal({
     setErrorMsg(null);
     setIsLoadingPreview(true);
     try {
-      const res = await fetch("/api/tk1/sign", {
+      const res = await fetch(endpoint, {
         method: "POST",
         body: buildSignFormData(true),
       });
@@ -321,7 +356,7 @@ export function PdfSignerModal({
     setErrorMsg(null);
     setIsSubmitting(true);
     try {
-      const res = await fetch("/api/tk1/sign", {
+      const res = await fetch(endpoint, {
         method: "POST",
         body: buildSignFormData(false),
       });
@@ -456,7 +491,7 @@ export function PdfSignerModal({
               )}
             </div>
             <h3 className="text-xs sm:text-sm font-black text-slate-900 truncate mt-0.5 max-w-[260px] sm:max-w-[340px] xl:max-w-[420px]">
-              {projectTitle || meta.title}
+              {documentTitle || projectTitle || meta.title}
             </h3>
           </div>
         </div>
@@ -743,6 +778,33 @@ export function PdfSignerModal({
             )}
           </div>
 
+          {showLateToggle && (
+            <div
+              className={`p-3 rounded-2xl border text-xs space-y-1.5 ${
+                isLateChecked
+                  ? "bg-amber-50 border-amber-300 text-amber-950"
+                  : "bg-slate-50 border-slate-200 text-slate-800"
+              }`}
+            >
+              <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={isLateChecked}
+                  onChange={(e) => setIsLateChecked(e.target.checked)}
+                  className="mt-0.5 rounded border-slate-300 text-amber-600 focus:ring-amber-500"
+                />
+                <span className="font-bold leading-snug">
+                  บันทึกว่าส่งล่าช้า
+                </span>
+              </label>
+              {lateHintText && (
+                <p className="text-[11px] leading-relaxed opacity-85 pl-6">
+                  {lateHintText}
+                </p>
+              )}
+            </div>
+          )}
+
           {/* Quick Tips Footer inside Left Rail */}
           <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 text-[11px] text-slate-500 space-y-1 leading-relaxed">
             <p className="font-bold text-slate-700">วิธีใช้งานด่วน:</p>
@@ -767,7 +829,7 @@ export function PdfSignerModal({
             {isLoadingPdf ? (
               <div className="m-auto flex flex-col items-center justify-center gap-3 text-xs text-slate-600 bg-white/90 px-8 py-10 rounded-2xl shadow-sm border border-slate-200">
                 <Loader2 className="w-8 h-8 animate-spin text-indigo-600" />
-                <span className="font-bold">กำลังเปิดเอกสาร ทค.1 (PDF)...</span>
+                <span className="font-bold">กำลังเปิดเอกสาร PDF...</span>
               </div>
             ) : pdfDoc ? (
               <InteractivePdfCanvas
@@ -858,7 +920,7 @@ export function PdfSignerModal({
             <PdfDocumentViewer
               key={previewBlobUrl}
               url={previewBlobUrl}
-              title="ตัวอย่างเอกสาร ทค.1 ฉบับลงนาม"
+              title={documentTitle || "ตัวอย่างเอกสารฉบับลงนาม"}
               initialPage={currentPage}
               showBuiltInControls
             />

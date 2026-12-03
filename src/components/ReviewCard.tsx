@@ -4,6 +4,8 @@ import { useState, useTransition } from "react";
 import { reviewSubmissionAction } from "@/actions/submissionActions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { PdfDocumentViewer } from "@/components/PdfDocumentViewer";
+import { PdfSignerModal } from "@/components/pdf-signer/PdfSignerModal";
+import { computeTk2WeekTiming, getTopicDefensePassedAt } from "@/lib/tk2Deadline";
 import {
   FileText,
   CheckCircle,
@@ -21,15 +23,38 @@ import {
 interface ReviewCardProps {
   submission: any;
   currentTier: 1 | 2;
+  signerName?: string;
+  serverNowMs?: number;
 }
 
-export function ReviewCard({ submission, currentTier }: ReviewCardProps) {
+export function ReviewCard({
+  submission,
+  currentTier,
+  signerName = "อาจารย์ผู้ตรวจ",
+  serverNowMs,
+}: ReviewCardProps) {
   const [action, setAction] = useState<"APPROVE" | "REQUEST_CHANGES">("APPROVE");
   const [comment, setComment] = useState("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
+  const [isSignerOpen, setIsSignerOpen] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const [isPending, startTransition] = useTransition();
+
+  const isTk2 = submission.task?.code === "TK2" && Number(submission.weekNumber) > 0;
+  const isPdfFile = Boolean(
+    submission.filePath?.toLowerCase().split("?")[0].endsWith(".pdf") ||
+      submission.fileName?.toLowerCase().endsWith(".pdf")
+  );
+  const tk2Timing = isTk2
+    ? computeTk2WeekTiming({
+        weekNumber: submission.weekNumber,
+        schedules: submission.group?.track?.weeklySchedules || [],
+        passedAt: getTopicDefensePassedAt(submission.group?.topicDefense),
+        submission,
+        nowMs: serverNowMs,
+      })
+    : null;
 
   const handleReview = (e: React.FormEvent) => {
     e.preventDefault();
@@ -37,6 +62,15 @@ export function ReviewCard({ submission, currentTier }: ReviewCardProps) {
 
     if (action === "REQUEST_CHANGES" && !comment.trim()) {
       setErrorMsg("กรุณาระบุข้อเสนอแนะหรือจุดที่ต้องปรับปรุงแก้ไขสำหรับการสั่งแก้ไข");
+      return;
+    }
+
+    if (isTk2 && action === "APPROVE") {
+      if (!isPdfFile || !submission.filePath) {
+        setErrorMsg("แบบ ทค.2 ต้องเป็นไฟล์ .pdf เพื่อประทับลายเซ็น กรุณาส่งกลับแก้ไขให้นักศึกษาอัปโหลดไฟล์ .pdf");
+        return;
+      }
+      setIsSignerOpen(true);
       return;
     }
 
@@ -108,10 +142,23 @@ export function ReviewCard({ submission, currentTier }: ReviewCardProps) {
           <p className="text-xs text-slate-500">{submission.group?.titleTh}</p>
         </div>
 
-        <div className="text-right">
+        <div className="text-right flex flex-col items-end gap-1.5">
           <span className="inline-block px-3 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200">
             {currentTier === 1 ? "รออาจารย์ที่ปรึกษาพิจารณา" : "รออาจารย์ประจำวิชาอนุมัติ"}
           </span>
+          {tk2Timing?.effectiveDeadlineMs && (
+            <span
+              className={`inline-block px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
+                tk2Timing.isSubmittedLate
+                  ? "bg-rose-50 text-rose-700 border-rose-200"
+                  : "bg-emerald-50 text-emerald-700 border-emerald-200"
+              }`}
+            >
+              {tk2Timing.isSubmittedLate
+                ? `ส่งช้ากว่ากำหนด ${tk2Timing.lateDays} วัน`
+                : "ส่งตรงตามกำหนด"}
+            </span>
+          )}
         </div>
       </div>
 
@@ -145,7 +192,22 @@ export function ReviewCard({ submission, currentTier }: ReviewCardProps) {
           </div>
 
           {/* Action Buttons: Preview & Download */}
-          <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+          <div className="flex flex-wrap items-center gap-2 shrink-0 self-end sm:self-center">
+            {isTk2 &&
+              currentTier === 2 &&
+              submission.signedBackupUrl &&
+              submission.signedBackupUrl !== submission.filePath && (
+                <a
+                  href={submission.signedBackupUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 transition-colors"
+                  title="เปิดไฟล์ฉบับที่มีลายเซ็นอาจารย์ที่ปรึกษาสำรองไว้"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>ดูไฟล์ลายเซ็นที่ปรึกษาเดิม</span>
+                </a>
+              )}
             <button
               type="button"
               onClick={() => setIsPreviewOpen(true)}
@@ -188,7 +250,11 @@ export function ReviewCard({ submission, currentTier }: ReviewCardProps) {
             >
               <CheckCircle className="w-4 h-4 text-emerald-600" />
               <span>
-                {currentTier === 1
+                {isTk2
+                  ? currentTier === 1
+                    ? "ลงนามเห็นชอบ (ส่งต่ออาจารย์ประจำวิชา)"
+                    : "ลงนามอนุมัติ ทค.2"
+                  : currentTier === 1
                   ? "เห็นชอบ (ส่งให้อาจารย์ประจำวิชาอนุมัติ)"
                   : "อนุมัติผลสมบูรณ์ (อนุมัติผ่านบท)"}
               </span>
@@ -295,10 +361,42 @@ export function ReviewCard({ submission, currentTier }: ReviewCardProps) {
               }`}
           >
             <Send className="w-3.5 h-3.5" />
-            <span>{isPending ? "กำลังบันทึกผล..." : "ยืนยันผลการตรวจ"}</span>
+            <span>
+              {isPending
+                ? "กำลังบันทึกผล..."
+                : isTk2 && action === "APPROVE"
+                ? "เปิดหน้าประทับลายเซ็น PDF"
+                : "ยืนยันผลการตรวจ"}
+            </span>
           </button>
         </div>
       </form>
+
+      {isTk2 && isSignerOpen && submission.filePath && (
+        <PdfSignerModal
+          open={isSignerOpen}
+          onClose={() => setIsSignerOpen(false)}
+          groupId={submission.group?.id || ""}
+          groupCode={submission.group?.projectCode}
+          projectTitle={submission.group?.titleTh}
+          documentTitle={`${submission.task?.title || "แบบ ทค.2"} สัปดาห์ที่ ${submission.weekNumber}`}
+          pdfUrl={submission.filePath}
+          stage={currentTier === 1 ? "TK2_ADVISOR_SIGN" : "TK2_INSTRUCTOR_SIGN"}
+          signerName={signerName}
+          defaultComment={comment.trim() || (currentTier === 1 ? "เห็นชอบตามเสนอ" : "อนุมัติตามเสนอ")}
+          endpoint="/api/tk2/sign"
+          submissionId={submission.id}
+          showLateToggle={currentTier === 2}
+          defaultIsLate={Boolean(tk2Timing?.isSubmittedLate)}
+          lateHintText={
+            tk2Timing?.effectiveDeadlineMs
+              ? tk2Timing.isSubmittedLate
+                ? `ระบบตรวจพบว่ากลุ่มนี้ส่งช้ากว่ากำหนด ${tk2Timing.lateDays} วัน (สามารถติ๊กออกได้หากต้องการอนุโลม)`
+                : "กลุ่มนี้ส่งภายในเวลาที่กำหนด (สามารถติ๊กเลือกเพิ่มได้หากต้องการบันทึกเป็นส่งล่าช้า)"
+              : undefined
+          }
+        />
+      )}
 
       {/* Preview Modal for Reviewers */}
       {isPreviewOpen &&
