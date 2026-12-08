@@ -1,10 +1,19 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { Prisma } from "@prisma/client";
 import { getSessionUser } from "@/lib/auth";
+import { isValidReviewAction } from "@/lib/actionGuards";
 import { isSuperAdmin } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { deleteProtectedFile, saveProtectedUpload } from "@/lib/fileStorage";
+import {
+  MAX_COMMENT_LENGTH,
+  MAX_DESCRIPTION_LENGTH,
+  MAX_SLOT_LABEL_LENGTH,
+  MAX_TITLE_LENGTH,
+  validateTextLength,
+} from "@/lib/textLimits";
 
 export type AssignmentInputType = "PDF" | "IMAGE" | "LINK";
 
@@ -71,6 +80,10 @@ function parseSlotsJson(raw: string): { slots: AssignmentSlotDraft[]; error?: st
       if (!label) {
         return { slots: [], error: "กรุณาระบุชื่อช่องส่งงานให้ครบทุกช่อง" };
       }
+      const labelErr = validateTextLength(label, MAX_SLOT_LABEL_LENGTH, "ชื่อช่องส่งงาน");
+      if (labelErr) {
+        return { slots: [], error: labelErr };
+      }
       if (!["PDF", "IMAGE", "LINK"].includes(inputType)) {
         return { slots: [], error: "ประเภทช่องส่งงานไม่ถูกต้อง (รองรับเฉพาะ PDF, รูปภาพ หรือลิงก์)" };
       }
@@ -105,6 +118,11 @@ export async function createCourseAssignmentAction(formData: FormData) {
   if (!trackId || !title) {
     return { error: "กรุณาระบุสาขาวิชาและชื่อหัวข้อสอบย่อย" };
   }
+
+  const titleErr = validateTextLength(title, MAX_TITLE_LENGTH, "ชื่อหัวข้อสอบย่อย");
+  if (titleErr) return { error: titleErr };
+  const descErr = validateTextLength(description, MAX_DESCRIPTION_LENGTH, "คำอธิบายเพิ่มเติม");
+  if (descErr) return { error: descErr };
 
   const dueParsed = parseBangkokDateTime(dueDateRaw);
   if (dueParsed.error) {
@@ -195,6 +213,11 @@ export async function updateCourseAssignmentAction(formData: FormData) {
     return { error: "กรุณาระบุข้อมูลหัวข้อสอบย่อยให้ครบถ้วน" };
   }
 
+  const titleErr = validateTextLength(title, MAX_TITLE_LENGTH, "ชื่อหัวข้อสอบย่อย");
+  if (titleErr) return { error: titleErr };
+  const descErr = validateTextLength(description, MAX_DESCRIPTION_LENGTH, "คำอธิบายเพิ่มเติม");
+  if (descErr) return { error: descErr };
+
   const dueParsed = parseBangkokDateTime(dueDateRaw);
   if (dueParsed.error) {
     return { error: dueParsed.error };
@@ -229,7 +252,16 @@ export async function updateCourseAssignmentAction(formData: FormData) {
     slotsParsed.slots.map((s) => s.id).filter((id): id is string => Boolean(id))
   );
   const removedSlots = existing.slots.filter((s) => !keptSlotIds.has(s.id));
-  const filesToDelete = removedSlots
+  const existingById = new Map(existing.slots.map((s) => [s.id, s]));
+  const typeChangedSlots = slotsParsed.slots
+    .filter((s) => {
+      if (!s.id) return false;
+      const prev = existingById.get(s.id);
+      return Boolean(prev && prev.inputType !== s.inputType);
+    })
+    .map((s) => existingById.get(s.id as string)!);
+
+  const filesToDelete = [...removedSlots, ...typeChangedSlots]
     .flatMap((s) => s.items.map((item) => item.filePath))
     .filter((fp): fp is string => Boolean(fp));
 
@@ -248,6 +280,14 @@ export async function updateCourseAssignmentAction(formData: FormData) {
         where: {
           assignmentId,
           id: { in: removedSlots.map((s) => s.id) },
+        },
+      });
+    }
+
+    if (typeChangedSlots.length > 0) {
+      await tx.assignmentSlotItem.deleteMany({
+        where: {
+          slotId: { in: typeChangedSlots.map((s) => s.id) },
         },
       });
     }
@@ -378,26 +418,39 @@ export async function submitAssignmentAction(formData: FormData) {
     return { error: "ต้องผ่านการสอบนำเสนอหัวข้อ (ทค.1) สมบูรณ์ก่อน จึงจะส่งงานสอบย่อยได้" };
   }
 
-  const existingSubmission = await prisma.assignmentSubmission.findUnique({
+  const existingPrecheck = await prisma.assignmentSubmission.findUnique({
     where: {
       assignmentId_groupId: {
         assignmentId,
         groupId,
       },
     },
-    include: {
-      items: true,
+    select: {
+      status: true,
+      items: { select: { slotId: true, filePath: true } },
     },
   });
 
-  if (existingSubmission?.status === "APPROVED") {
+  if (existingPrecheck?.status === "APPROVED") {
     return { error: "งานนี้ได้รับการอนุมัติผ่านแล้ว ไม่สามารถส่งทับได้" };
   }
 
-  const existingItemsBySlot = new Map(
-    (existingSubmission?.items || []).map((item) => [item.slotId, item])
+  const precheckItemsBySlot = new Map(
+    (existingPrecheck?.items || []).map((item) => [item.slotId, item])
   );
 
+  type UploadedSlotFile = {
+    filePath: string;
+    fileName: string;
+    fileSize: number;
+    fileType: string;
+  };
+  type PendingSlotAction = {
+    slot: (typeof assignment.slots)[number];
+    linkUrl: string | null;
+    clearFlag: boolean;
+    uploaded: UploadedSlotFile | null;
+  };
   type PreparedSlotPayload = {
     slotId: string;
     filePath: string | null;
@@ -407,12 +460,11 @@ export async function submitAssignmentAction(formData: FormData) {
     linkUrl: string | null;
   };
 
-  const preparedPayloads: PreparedSlotPayload[] = [];
+  const pendingActions: PendingSlotAction[] = [];
   const newlyUploadedFiles: string[] = [];
-  const filesToDeleteAfterCommit: string[] = [];
 
   for (const slot of assignment.slots) {
-    const prevItem = existingItemsBySlot.get(slot.id);
+    const precheckItem = precheckItemsBySlot.get(slot.id);
 
     if (slot.inputType === "LINK") {
       const rawUrl = (formData.get(`link_${slot.id}`) as string) || "";
@@ -429,18 +481,15 @@ export async function submitAssignmentAction(formData: FormData) {
         }
         return { error: `กรุณากรอกลิงก์ในช่อง "${slot.label}"` };
       }
-      if (parsed.value) {
-        preparedPayloads.push({
-          slotId: slot.id,
-          filePath: null,
-          fileName: null,
-          fileSize: null,
-          fileType: null,
-          linkUrl: parsed.value,
-        });
-      }
+      pendingActions.push({
+        slot,
+        linkUrl: parsed.value,
+        clearFlag: false,
+        uploaded: null,
+      });
     } else {
-      const file = formData.get(`file_${slot.id}`) as File | null;
+      const fileEntry = formData.get(`file_${slot.id}`);
+      const file = fileEntry instanceof File ? fileEntry : null;
       const clearFlag = formData.get(`clear_${slot.id}`) === "1";
 
       if (file && file.size > 0) {
@@ -457,28 +506,14 @@ export async function submitAssignmentAction(formData: FormData) {
           return { error: `ช่อง "${slot.label}": ${saved.error}` };
         }
         newlyUploadedFiles.push(saved.filePath);
-        if (prevItem?.filePath && prevItem.filePath !== saved.filePath) {
-          filesToDeleteAfterCommit.push(prevItem.filePath);
-        }
-        preparedPayloads.push({
-          slotId: slot.id,
-          filePath: saved.filePath,
-          fileName: saved.fileName,
-          fileSize: saved.fileSize,
-          fileType: saved.fileType,
+        pendingActions.push({
+          slot,
           linkUrl: null,
-        });
-      } else if (!clearFlag && prevItem?.filePath) {
-        preparedPayloads.push({
-          slotId: slot.id,
-          filePath: prevItem.filePath,
-          fileName: prevItem.fileName,
-          fileSize: prevItem.fileSize,
-          fileType: prevItem.fileType,
-          linkUrl: null,
+          clearFlag: false,
+          uploaded: saved,
         });
       } else {
-        if (slot.isRequired) {
+        if (slot.isRequired && (clearFlag || !precheckItem?.filePath)) {
           for (const fp of newlyUploadedFiles) {
             await deleteProtectedFile(fp);
           }
@@ -486,74 +521,154 @@ export async function submitAssignmentAction(formData: FormData) {
             error: `กรุณาแนบ${slot.inputType === "PDF" ? "ไฟล์ PDF" : "ไฟล์รูปภาพ"}ในช่อง "${slot.label}"`,
           };
         }
-        if (clearFlag && prevItem?.filePath) {
-          filesToDeleteAfterCommit.push(prevItem.filePath);
-        }
+        pendingActions.push({
+          slot,
+          linkUrl: null,
+          clearFlag,
+          uploaded: null,
+        });
       }
     }
   }
 
-  const txResult = await prisma.$transaction(async (tx) => {
-    const lockedRows = await tx.$queryRaw<Array<{ id: string; status: string }>>`
-      SELECT id, status FROM "AssignmentSubmission"
-      WHERE "assignmentId" = ${assignmentId} AND "groupId" = ${groupId}
-      FOR UPDATE
-    `;
-    if (lockedRows[0]?.status === "APPROVED") {
-      return { error: "งานนี้ได้รับการอนุมัติผ่านแล้ว ไม่สามารถส่งทับได้" };
-    }
+  let txResult: { error: string } | { success: true; filesToDeleteAfterCommit: string[] };
+  try {
+    txResult = await prisma.$transaction(async (tx) => {
+      const lockedRows = await tx.$queryRaw<Array<{ id: string; status: string }>>`
+        SELECT id, status FROM "AssignmentSubmission"
+        WHERE "assignmentId" = ${assignmentId} AND "groupId" = ${groupId}
+        FOR UPDATE
+      `;
+      if (lockedRows[0]?.status === "APPROVED") {
+        return { error: "งานนี้ได้รับการอนุมัติผ่านแล้ว ไม่สามารถส่งทับได้" };
+      }
 
-    const sub = await tx.assignmentSubmission.upsert({
-      where: {
-        assignmentId_groupId: {
+      const lockedExisting = lockedRows[0]
+        ? await tx.assignmentSubmission.findUnique({
+            where: { id: lockedRows[0].id },
+            include: { items: true },
+          })
+        : null;
+      const lockedItemsBySlot = new Map(
+        (lockedExisting?.items || []).map((item) => [item.slotId, item])
+      );
+
+      const preparedPayloads: PreparedSlotPayload[] = [];
+      const filesToDeleteAfterCommit: string[] = [];
+
+      for (const act of pendingActions) {
+        const { slot, linkUrl, clearFlag, uploaded } = act;
+        const prevItem = lockedItemsBySlot.get(slot.id);
+
+        if (slot.inputType === "LINK") {
+          if (linkUrl) {
+            preparedPayloads.push({
+              slotId: slot.id,
+              filePath: null,
+              fileName: null,
+              fileSize: null,
+              fileType: null,
+              linkUrl,
+            });
+          }
+          continue;
+        }
+
+        if (uploaded) {
+          if (prevItem?.filePath && prevItem.filePath !== uploaded.filePath) {
+            filesToDeleteAfterCommit.push(prevItem.filePath);
+          }
+          preparedPayloads.push({
+            slotId: slot.id,
+            filePath: uploaded.filePath,
+            fileName: uploaded.fileName,
+            fileSize: uploaded.fileSize,
+            fileType: uploaded.fileType,
+            linkUrl: null,
+          });
+        } else if (!clearFlag && prevItem?.filePath) {
+          preparedPayloads.push({
+            slotId: slot.id,
+            filePath: prevItem.filePath,
+            fileName: prevItem.fileName,
+            fileSize: prevItem.fileSize,
+            fileType: prevItem.fileType,
+            linkUrl: null,
+          });
+        } else {
+          if (slot.isRequired) {
+            return {
+              error: `กรุณาแนบ${slot.inputType === "PDF" ? "ไฟล์ PDF" : "ไฟล์รูปภาพ"}ในช่อง "${slot.label}"`,
+            };
+          }
+          if (clearFlag && prevItem?.filePath) {
+            filesToDeleteAfterCommit.push(prevItem.filePath);
+          }
+        }
+      }
+
+      const sub = await tx.assignmentSubmission.upsert({
+        where: {
+          assignmentId_groupId: {
+            assignmentId,
+            groupId,
+          },
+        },
+        create: {
           assignmentId,
           groupId,
+          status: "SUBMITTED",
+          submittedById: user.id,
+          submittedAt: new Date(),
         },
-      },
-      create: {
-        assignmentId,
-        groupId,
-        status: "SUBMITTED",
-        submittedById: user.id,
-        submittedAt: new Date(),
-      },
-      update: {
-        status: "SUBMITTED",
-        submittedById: user.id,
-        submittedAt: new Date(),
-      },
-      select: { id: true },
-    });
-
-    await tx.assignmentSlotItem.deleteMany({
-      where: { submissionId: sub.id },
-    });
-
-    if (preparedPayloads.length > 0) {
-      await tx.assignmentSlotItem.createMany({
-        data: preparedPayloads.map((p) => ({
-          submissionId: sub.id,
-          slotId: p.slotId,
-          filePath: p.filePath,
-          fileName: p.fileName,
-          fileSize: p.fileSize,
-          fileType: p.fileType,
-          linkUrl: p.linkUrl,
-        })),
+        update: {
+          status: "SUBMITTED",
+          submittedById: user.id,
+          submittedAt: new Date(),
+        },
+        select: { id: true },
       });
+
+      await tx.assignmentSlotItem.deleteMany({
+        where: { submissionId: sub.id },
+      });
+
+      if (preparedPayloads.length > 0) {
+        await tx.assignmentSlotItem.createMany({
+          data: preparedPayloads.map((p) => ({
+            submissionId: sub.id,
+            slotId: p.slotId,
+            filePath: p.filePath,
+            fileName: p.fileName,
+            fileSize: p.fileSize,
+            fileType: p.fileType,
+            linkUrl: p.linkUrl,
+          })),
+        });
+      }
+
+      return { success: true, filesToDeleteAfterCommit };
+    });
+  } catch (err) {
+    for (const fp of newlyUploadedFiles) {
+      await deleteProtectedFile(fp);
     }
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2003") {
+      return {
+        error: "หัวข้อหรือช่องส่งงานมีการเปลี่ยนแปลงโดยอาจารย์ประจำวิชา กรุณารีเฟรชหน้าจอแล้วลองใหม่",
+      };
+    }
+    throw err;
+  }
 
-    return { success: true };
-  });
-
-  if ("error" in txResult && txResult.error) {
+  if ("error" in txResult) {
     for (const fp of newlyUploadedFiles) {
       await deleteProtectedFile(fp);
     }
     return txResult;
   }
 
-  for (const fp of filesToDeleteAfterCommit) {
+  for (const fp of txResult.filesToDeleteAfterCommit) {
     await deleteProtectedFile(fp);
   }
 
@@ -579,7 +694,15 @@ export async function reviewAssignmentSubmissionAction(params: {
     return { error: "เฉพาะอาจารย์ประจำวิชาเท่านั้นที่มีสิทธิ์ตรวจงานสอบย่อย" };
   }
 
+  if (!isValidReviewAction(params.action)) {
+    return { error: "รูปแบบคำสั่งการตรวจไม่ถูกต้อง" };
+  }
+
   const trimmedComment = (params.comment || "").trim();
+  const commentErr = validateTextLength(trimmedComment, MAX_COMMENT_LENGTH, "ข้อความข้อเสนอแนะ");
+  if (commentErr) {
+    return { error: commentErr };
+  }
   if (params.action === "REQUEST_CHANGES" && !trimmedComment) {
     return { error: "กรุณาระบุสิ่งที่ต้องปรับปรุงแก้ไขก่อนส่งกลับให้นักศึกษา" };
   }

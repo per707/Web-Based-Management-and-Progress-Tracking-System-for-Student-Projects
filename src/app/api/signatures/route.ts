@@ -28,7 +28,8 @@ export async function POST(request: NextRequest) {
 
   try {
     const formData = await request.formData();
-    const signatureFile = formData.get("signature") as File | null;
+    const signatureEntry = formData.get("signature");
+    const signatureFile = signatureEntry instanceof File ? signatureEntry : null;
 
     if (!signatureFile || signatureFile.size === 0) {
       return NextResponse.json({ error: "ไม่พบไฟล์รูปลายเซ็น PNG" }, { status: 400 });

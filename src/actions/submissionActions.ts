@@ -1,10 +1,17 @@
 "use server";
 
+import crypto from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { getSessionUser } from "@/lib/auth";
+import {
+  isValidReviewAction,
+  validateSubmissionWeekNumber,
+} from "@/lib/actionGuards";
+import { deleteProtectedFile } from "@/lib/fileStorage";
 import { isGroupInstructor, isSuperAdmin } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { supabaseAdmin, SUBMISSIONS_BUCKET, isLocalStorageDriver } from "@/lib/supabase";
+import { MAX_COMMENT_LENGTH, validateTextLength } from "@/lib/textLimits";
 import fs from "node:fs/promises";
 import path from "node:path";
 
@@ -17,8 +24,8 @@ export async function submitDeliverableAction(formData: FormData) {
   const taskId = formData.get("taskId") as string;
   const groupId = formData.get("groupId") as string;
   const weekNumberStr = formData.get("weekNumber") as string | null;
-  const weekNumber = weekNumberStr ? parseInt(weekNumberStr, 10) : null;
-  const file = formData.get("file") as File | null;
+  const fileEntry = formData.get("file");
+  const file = fileEntry instanceof File ? fileEntry : null;
 
   if (!groupId || !taskId) {
     return { error: "ข้อมูลกลุ่มหรือหัวข้องานไม่ถูกต้อง" };
@@ -53,6 +60,12 @@ export async function submitDeliverableAction(formData: FormData) {
     return { error: "คุณไม่มีสิทธิ์ส่งงานในกลุ่มนี้" };
   }
 
+  const weekCheck = validateSubmissionWeekNumber(task.code, weekNumberStr);
+  if (!weekCheck.ok) {
+    return { error: weekCheck.error };
+  }
+  const safeWeek = weekCheck.weekNumber;
+
   // Gate 1: Topic Defense Rule
   if (task.requiresTopicDefense && group.topicDefense?.status !== "PASSED") {
     return { error: "กลุ่มของคุณยังไม่ผ่านการสอบนำเสนอหัวข้อ (Topic Defense Gate) จึงยังไม่ได้รับสิทธิ์ส่งงานนี้" };
@@ -80,8 +93,6 @@ export async function submitDeliverableAction(formData: FormData) {
   if (!file || file.size === 0) {
     return { error: "กรุณาเลือกไฟล์เอกสารที่ต้องการส่ง" };
   }
-
-  const safeWeek = weekNumber || 0;
 
   // Check file constraints: TK2 requires .pdf only (for digital signing); others allow .pdf or .docx, max 25MB
   const allowedExtensions = safeWeek > 0 ? [".pdf"] : [".pdf", ".docx"];
@@ -154,7 +165,7 @@ export async function submitDeliverableAction(formData: FormData) {
     const now = new Date();
     if (now < new Date(schedule.startDate)) {
       return {
-        error: `ยังไม่ถึงกำหนดเวลาส่งรายงานของสัปดาห์ที่ ${safeWeek} (จะเปิดให้ส่งวันที่ ${new Date(schedule.startDate).toLocaleDateString("th-TH")})`,
+        error: `ยังไม่ถึงกำหนดเวลาส่งรายงานของสัปดาห์ที่ ${safeWeek} (จะเปิดให้ส่งวันที่ ${new Date(schedule.startDate).toLocaleDateString("th-TH", { timeZone: "Asia/Bangkok" })})`,
       };
     }
     matchedScheduleId = schedule.id;
@@ -188,14 +199,12 @@ export async function submitDeliverableAction(formData: FormData) {
     }
   }
 
-  // Single Box Overwrite: create predictable file name based on group and task/week
+  // Generate unique filename so storage never overwrites an approved/in-review file before FOR UPDATE lock
   const safeGroup = groupId.replace(/[^a-zA-Z0-9_-]/g, "");
   const safeTask = taskId.replace(/[^a-zA-Z0-9_-]/g, "");
-  const weekSuffix = weekNumber ? `_w${weekNumber}` : "";
-  const baseFileName = `submission_${safeGroup}_${safeTask}${weekSuffix}`;
-  const storedFileName = `${baseFileName}${fileExt}`;
-  const alternateExt = fileExt === ".pdf" ? ".docx" : ".pdf";
-  const alternateFileName = `${baseFileName}${alternateExt}`;
+  const weekSuffix = safeWeek > 0 ? `_w${safeWeek}` : "";
+  const uniqueTag = `${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
+  const storedFileName = `submission_${safeGroup}_${safeTask}${weekSuffix}_${uniqueTag}${fileExt}`;
 
   // 1. Store file via configured driver ("local" for fast offline dev, "supabase" for production)
   if (isLocalStorageDriver()) {
@@ -207,29 +216,7 @@ export async function submitDeliverableAction(formData: FormData) {
       console.error("Local disk storage write error:", err);
       return { error: "เกิดข้อผิดพลาดในการบันทึกไฟล์ในเครื่อง (Local Storage)" };
     }
-
-    // Remove alternate extension from local uploads & legacy public/uploads (ignore ENOENT only)
-    for (const stalePath of [
-      path.join(uploadDir, alternateFileName),
-      path.join(process.cwd(), "public", "uploads", storedFileName),
-      path.join(process.cwd(), "public", "uploads", alternateFileName),
-    ]) {
-      try {
-        await fs.unlink(stalePath);
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
-          console.warn("Could not remove stale local upload file:", stalePath, err);
-        }
-      }
-    }
   } else {
-    // Clean up alternate extension from Supabase Cloud Storage
-    try {
-      await supabaseAdmin.storage.from(SUBMISSIONS_BUCKET).remove([alternateFileName]);
-    } catch (err) {
-      console.warn("Could not remove alternate file from Supabase Storage:", err);
-    }
-
     // Upload file directly to Supabase Cloud Storage (Private Bucket)
     let uploadMimeType = file.type || "application/octet-stream";
     if (fileExt === ".pdf") {
@@ -250,14 +237,11 @@ export async function submitDeliverableAction(formData: FormData) {
       return { error: `เกิดข้อผิดพลาดในการอัปโหลดไฟล์ไปยัง Supabase Cloud Storage: ${storageError.message}` };
     }
 
-    // (Optional Local Mirror) Clean up & write locally for dev fallback
+    // (Optional Local Mirror) Write locally for dev fallback
     try {
       const uploadDir = path.join(process.cwd(), "uploads");
       await fs.mkdir(uploadDir, { recursive: true });
       await fs.writeFile(path.join(uploadDir, storedFileName), fileBuffer);
-      await fs.unlink(path.join(uploadDir, alternateFileName)).catch(() => {});
-      await fs.unlink(path.join(process.cwd(), "public", "uploads", storedFileName)).catch(() => {});
-      await fs.unlink(path.join(process.cwd(), "public", "uploads", alternateFileName)).catch(() => {});
     } catch {
       // Local write failure should not block cloud submission
     }
@@ -268,78 +252,115 @@ export async function submitDeliverableAction(formData: FormData) {
 
   // Lock submission row & upsert atomically to prevent concurrent overwrites or mid-review races
   const now = new Date();
-  const txSubmit = await prisma.$transaction(async (tx) => {
-    const lockedRows = await tx.$queryRaw<
-      Array<{ id: string; status: string; firstSubmittedAt: Date | null }>
-    >`
-      SELECT id, status, "firstSubmittedAt" FROM "Submission"
-      WHERE "groupId" = ${groupId} AND "taskId" = ${taskId} AND "weekNumber" = ${safeWeek}
-      FOR UPDATE
-    `;
-    const locked = lockedRows[0];
-    if (locked) {
-      if (locked.status === "APPROVED") {
-        return { error: "งานนี้ได้รับการอนุมัติผ่านสมบูรณ์แล้ว ไม่สามารถส่งไฟล์ทับได้" };
+  let txSubmit:
+    | {
+        error: string;
       }
-      if (locked.status === "SUBMITTED_TIER1") {
-        return {
-          error: "งานนี้อยู่ในคิวรออาจารย์ที่ปรึกษาพิจารณา หากต้องการเปลี่ยนไฟล์ใหม่ กรุณากดยกเลิกการส่งก่อน",
-        };
-      }
-      if (locked.status === "SUBMITTED_TIER2") {
-        return {
-          error: "งานนี้ผ่านการพิจารณาจากอาจารย์ที่ปรึกษาแล้ว และกำลังรออาจารย์ประจำวิชาอนุมัติ ไม่สามารถส่งไฟล์ทับได้",
-        };
-      }
-    }
+    | {
+        success: true;
+        nextStatus: string;
+        previousFilePath: string | null;
+        previousSignedBackupUrl: string | null;
+      };
 
-    // If advisor (Tier 1) already approved and instructor (Tier 2) requested changes,
-    // resubmit directly to Tier 2 instructor without restarting at Tier 1.
-    const nextStatus =
-      locked?.status === "CHANGES_REQUESTED_TIER2"
-        ? "SUBMITTED_TIER2"
-        : "SUBMITTED_TIER1";
+  try {
+    txSubmit = await prisma.$transaction(async (tx) => {
+      const lockedRows = await tx.$queryRaw<
+        Array<{
+          id: string;
+          status: string;
+          firstSubmittedAt: Date | null;
+          filePath: string | null;
+          signedBackupUrl: string | null;
+        }>
+      >`
+        SELECT id, status, "firstSubmittedAt", "filePath", "signedBackupUrl" FROM "Submission"
+        WHERE "groupId" = ${groupId} AND "taskId" = ${taskId} AND "weekNumber" = ${safeWeek}
+        FOR UPDATE
+      `;
+      const locked = lockedRows[0];
+      if (locked) {
+        if (locked.status === "APPROVED") {
+          return { error: "งานนี้ได้รับการอนุมัติผ่านสมบูรณ์แล้ว ไม่สามารถส่งไฟล์ทับได้" };
+        }
+        if (locked.status === "SUBMITTED_TIER1") {
+          return {
+            error: "งานนี้อยู่ในคิวรออาจารย์ที่ปรึกษาพิจารณา หากต้องการเปลี่ยนไฟล์ใหม่ กรุณากดยกเลิกการส่งก่อน",
+          };
+        }
+        if (locked.status === "SUBMITTED_TIER2") {
+          return {
+            error: "งานนี้ผ่านการพิจารณาจากอาจารย์ที่ปรึกษาแล้ว และกำลังรออาจารย์ประจำวิชาอนุมัติ ไม่สามารถส่งไฟล์ทับได้",
+          };
+        }
+      }
 
-    await tx.submission.upsert({
-      where: {
-        groupId_taskId_weekNumber: {
+      // If advisor (Tier 1) already approved and instructor (Tier 2) requested changes,
+      // resubmit directly to Tier 2 instructor without restarting at Tier 1.
+      const nextStatus =
+        locked?.status === "CHANGES_REQUESTED_TIER2"
+          ? "SUBMITTED_TIER2"
+          : "SUBMITTED_TIER1";
+
+      await tx.submission.upsert({
+        where: {
+          groupId_taskId_weekNumber: {
+            groupId,
+            taskId,
+            weekNumber: safeWeek,
+          },
+        },
+        update: {
+          weeklyScheduleId: matchedScheduleId,
+          filePath: protectedFilePath,
+          fileName: file.name,
+          fileSize: file.size,
+          fileType: file.type || "application/octet-stream",
+          submittedById: user.id,
+          submittedAt: now,
+          ...(locked?.firstSubmittedAt ? {} : { firstSubmittedAt: now }),
+          status: nextStatus,
+        },
+        create: {
           groupId,
           taskId,
           weekNumber: safeWeek,
+          weeklyScheduleId: matchedScheduleId,
+          filePath: protectedFilePath,
+          fileName: file.name,
+          fileSize: file.size,
+          fileType: file.type || "application/octet-stream",
+          submittedById: user.id,
+          firstSubmittedAt: now,
+          submittedAt: now,
+          status: nextStatus,
         },
-      },
-      update: {
-        weeklyScheduleId: matchedScheduleId,
-        filePath: protectedFilePath,
-        fileName: file.name,
-        fileSize: file.size,
-        fileType: file.type || "application/octet-stream",
-        submittedById: user.id,
-        submittedAt: now,
-        ...(locked?.firstSubmittedAt ? {} : { firstSubmittedAt: now }),
-        status: nextStatus,
-      },
-      create: {
-        groupId,
-        taskId,
-        weekNumber: safeWeek,
-        weeklyScheduleId: matchedScheduleId,
-        filePath: protectedFilePath,
-        fileName: file.name,
-        fileSize: file.size,
-        fileType: file.type || "application/octet-stream",
-        submittedById: user.id,
-        firstSubmittedAt: now,
-        submittedAt: now,
-        status: nextStatus,
-      },
+      });
+
+      return {
+        success: true,
+        nextStatus,
+        previousFilePath: locked?.filePath || null,
+        previousSignedBackupUrl: locked?.signedBackupUrl || null,
+      };
     });
+  } catch (err) {
+    await deleteProtectedFile(protectedFilePath);
+    throw err;
+  }
 
-    return { success: true, nextStatus };
-  });
-
-  if ("error" in txSubmit && txSubmit.error) {
+  if ("error" in txSubmit) {
+    await deleteProtectedFile(protectedFilePath);
     return txSubmit;
+  }
+
+  // Delete superseded file only after commit succeeds (preserve signedBackupUrl if any)
+  if (
+    txSubmit.previousFilePath &&
+    txSubmit.previousFilePath !== protectedFilePath &&
+    txSubmit.previousFilePath !== txSubmit.previousSignedBackupUrl
+  ) {
+    await deleteProtectedFile(txSubmit.previousFilePath);
   }
 
   // Teachers rely on live sidebar queue badges (SUBMITTED_TIER1 count) rather than bell notifications
@@ -371,36 +392,57 @@ export async function unsubmitDeliverableAction(submissionId: string) {
       return { error: "เฉพาะสมาชิกในกลุ่มเท่านั้นที่สามารถยกเลิกการส่งได้" };
     }
 
-    // Allowed to unsubmit only while still waiting for Advisor (Tier 1) before first evaluation
-    if (submission.status !== "SUBMITTED_TIER1") {
-      if (submission.status === "SUBMITTED_TIER2") {
+    // Allowed to unsubmit while waiting at Tier 1 OR after direct Tier 2 resubmission (before Tier 2 reviews again)
+    if (submission.status === "SUBMITTED_TIER1") {
+      const updated = await tx.submission.updateMany({
+        where: { id: submissionId, status: "SUBMITTED_TIER1" },
+        data: { status: "DRAFT" },
+      });
+      if (updated.count === 0) {
+        return {
+          error: "ไม่สามารถยกเลิกการส่งได้ เนื่องจากอาจารย์ได้พิจารณาเอกสารไปแล้ว",
+        };
+      }
+      return { success: true, revertedStatus: "DRAFT" as const };
+    }
+
+    if (submission.status === "SUBMITTED_TIER2") {
+      const hasTier2Revision = await tx.feedback.findFirst({
+        where: {
+          submissionId,
+          reviewerTier: 2,
+          action: "REQUEST_CHANGES",
+        },
+        select: { id: true },
+      });
+
+      if (!hasTier2Revision) {
         return {
           error: "ไม่สามารถยกเลิกการส่งได้ เนื่องจากอาจารย์ที่ปรึกษาได้พิจารณาเห็นชอบและส่งต่อให้อาจารย์ประจำวิชาแล้ว",
         };
       }
-      return {
-        error: "สามารถยกเลิกการส่งได้เฉพาะงานที่กำลังรออาจารย์ที่ปรึกษาพิจารณาเท่านั้น",
-      };
+
+      const updated = await tx.submission.updateMany({
+        where: { id: submissionId, status: "SUBMITTED_TIER2" },
+        data: { status: "CHANGES_REQUESTED_TIER2" },
+      });
+      if (updated.count === 0) {
+        return {
+          error: "ไม่สามารถยกเลิกการส่งได้ เนื่องจากอาจารย์ประจำวิชาได้พิจารณาเอกสารไปแล้ว",
+        };
+      }
+      return { success: true, revertedStatus: "CHANGES_REQUESTED_TIER2" as const };
     }
 
-    // Revert status atomically only if still SUBMITTED_TIER1
-    const updated = await tx.submission.updateMany({
-      where: { id: submissionId, status: "SUBMITTED_TIER1" },
-      data: { status: "DRAFT" },
-    });
-    if (updated.count === 0) {
-      return {
-        error: "ไม่สามารถยกเลิกการส่งได้ เนื่องจากอาจารย์ได้พิจารณาเอกสารไปแล้ว",
-      };
-    }
-
-    return { success: true };
+    return {
+      error: "สามารถยกเลิกการส่งได้เฉพาะงานที่กำลังรออาจารย์พิจารณาเท่านั้น",
+    };
   });
 
   if (txResult.error) return txResult;
 
   revalidatePath("/", "layout");
-  return { success: true };
+  return { success: true, revertedStatus: txResult.revertedStatus };
 }
 
 export async function reviewSubmissionAction(params: {
@@ -412,8 +454,16 @@ export async function reviewSubmissionAction(params: {
   if (!user) return { error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" };
 
   const { submissionId, action, comment } = params;
+  if (!isValidReviewAction(action)) {
+    return { error: "รูปแบบคำสั่งการตรวจไม่ถูกต้อง" };
+  }
 
   const trimmedComment = comment?.trim() || "";
+  const commentErr = validateTextLength(trimmedComment, MAX_COMMENT_LENGTH, "ข้อความข้อเสนอแนะ");
+  if (commentErr) {
+    return { error: commentErr };
+  }
+
   const finalComment =
     trimmedComment ||
     (action === "APPROVE" ? "ผ่านการอนุมัติตามเกณฑ์มาตรฐาน" : "");
@@ -532,7 +582,7 @@ export async function reviewSubmissionAction(params: {
       notifMsg = `อาจารย์ประจำวิชา (${user.name}) อนุมัติผลสมบูรณ์แล้ว ปลดล็อกขั้นตอนถัดไปเรียบร้อย`;
     } else {
       notifTitle = `ประจำวิชาแจ้งปรับปรุงแก้ไข: ${taskTitle} ⚠️`;
-      notifMsg = `อาจารย์ประจำวิชา (${user.name}) ส่งกลับให้แก้ไข: "${finalComment.slice(0, 80)}" (เมื่อส่งใหม่จะเข้าสู่การพิจารณาของที่ปรึกษาอีกครั้ง)`;
+      notifMsg = `อาจารย์ประจำวิชา (${user.name}) ส่งกลับให้แก้ไข: "${finalComment.slice(0, 80)}" (เมื่อส่งแก้ไขแล้วระบบจะส่งตรงกลับไปยังอาจารย์ประจำวิชา)`;
     }
   }
 

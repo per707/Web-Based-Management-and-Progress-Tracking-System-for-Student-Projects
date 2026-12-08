@@ -1,42 +1,16 @@
 "use server";
 
-import { cookies, headers } from "next/headers";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { revalidatePath, revalidateTag } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { isDemoAuthEnabled } from "@/lib/auth";
-import {
-  SESSION_COOKIE_NAME,
-  LEGACY_COOKIE_NAME,
-  createSessionToken,
-  verifyPassword,
-  hashPassword,
-} from "@/lib/session";
+import { clearSessionCookies, issueSignedSessionCookie } from "@/lib/authCookie";
+import { verifyPassword, hashPassword } from "@/lib/session";
 
-const SEVEN_DAYS_SECONDS = 60 * 60 * 24 * 7;
-
-async function shouldUseSecureCookie(): Promise<boolean> {
-  if (process.env.COOKIE_SECURE === "true") return true;
-  if (process.env.COOKIE_SECURE === "false") return false;
-  try {
-    const headerList = await headers();
-    const proto = headerList.get("x-forwarded-proto");
-    if (proto) {
-      return proto.split(",")[0].trim() === "https";
-    }
-    const host = (headerList.get("host") || "").toLowerCase();
-    const isLocalHost =
-      host.startsWith("localhost") ||
-      host.startsWith("127.0.0.1") ||
-      host.startsWith("[::1]");
-    if (isLocalHost) {
-      return false;
-    }
-  } catch {
-    // Fallback when headers() is unavailable
-  }
-  return process.env.NODE_ENV === "production";
-}
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const MAX_FAILED_PER_IDENTIFIER = 5;
+const MAX_FAILED_PER_IP = 15;
 
 export async function loginAction(formData: FormData) {
   const identifier = ((formData.get("username") as string) || "").trim();
@@ -46,6 +20,36 @@ export async function loginAction(formData: FormData) {
     return { error: "กรุณากรอกชื่อผู้ใช้ (หรือรหัสนักศึกษา) และรหัสผ่าน" };
   }
 
+  const reqHeaders = await headers();
+  const ipAddress =
+    reqHeaders.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+    reqHeaders.get("x-real-ip")?.trim() ||
+    null;
+
+  const normalizedId = identifier.toLowerCase();
+  const windowStart = new Date(Date.now() - LOGIN_WINDOW_MS);
+
+  const [idAttempts, ipAttempts] = await Promise.all([
+    prisma.loginAttempt.count({
+      where: { identifier: normalizedId, createdAt: { gte: windowStart } },
+    }),
+    ipAddress
+      ? prisma.loginAttempt.count({
+          where: {
+            ipAddress,
+            identifier: { not: { startsWith: "reg_code:" } },
+            createdAt: { gte: windowStart },
+          },
+        })
+      : Promise.resolve(0),
+  ]);
+
+  if (idAttempts >= MAX_FAILED_PER_IDENTIFIER || ipAttempts >= MAX_FAILED_PER_IP) {
+    return {
+      error: "มีการพยายามเข้าสู่ระบบไม่สำเร็จหลายครั้ง กรุณารอ 15 นาทีแล้วลองใหม่อีกครั้ง",
+    };
+  }
+
   const user = await prisma.user.findFirst({
     where: {
       OR: [{ username: identifier }, { studentCode: identifier }],
@@ -53,8 +57,25 @@ export async function loginAction(formData: FormData) {
   });
 
   if (!user) {
+    try {
+      await prisma.loginAttempt.create({
+        data: { identifier: normalizedId, ipAddress },
+      });
+    } catch (err) {
+      console.error("Failed to record login attempt:", err);
+    }
     return {
-      error: `ไม่พบบัญชีผู้ใช้ "${identifier}" (กรุณาตรวจสอบ Username เช่น inst_prog, pvs_prog01 หรือรหัสนักศึกษา)`,
+      error: "ชื่อผู้ใช้ รหัสนักศึกษา หรือรหัสผ่านไม่ถูกต้อง กรุณาลองใหม่อีกครั้ง",
+    };
+  }
+
+  const userKey = `user:${user.id}`;
+  const userAttempts = await prisma.loginAttempt.count({
+    where: { identifier: userKey, createdAt: { gte: windowStart } },
+  });
+  if (userAttempts >= MAX_FAILED_PER_IDENTIFIER) {
+    return {
+      error: "มีการพยายามเข้าสู่ระบบไม่สำเร็จหลายครั้ง กรุณารอ 15 นาทีแล้วลองใหม่อีกครั้ง",
     };
   }
 
@@ -62,8 +83,33 @@ export async function loginAction(formData: FormData) {
   const { valid, needsRehash } = await verifyPassword(password, user.password);
 
   if (!valid) {
-    return { error: "รหัสผ่านไม่ถูกต้อง กรุณาลองใหม่อีกครั้ง" };
+    try {
+      await prisma.loginAttempt.create({
+        data: { identifier: userKey, ipAddress },
+      });
+    } catch (err) {
+      console.error("Failed to record login attempt:", err);
+    }
+    return {
+      error: "ชื่อผู้ใช้ รหัสนักศึกษา หรือรหัสผ่านไม่ถูกต้อง กรุณาลองใหม่อีกครั้ง",
+    };
   }
+
+  try {
+    await prisma.loginAttempt.deleteMany({
+      where: {
+        OR: [
+          { identifier: normalizedId },
+          { identifier: userKey },
+          { createdAt: { lt: new Date(Date.now() - 24 * 60 * 60 * 1000) } },
+        ],
+      },
+    });
+  } catch (err) {
+    console.error("Failed to clear login attempts:", err);
+  }
+
+  let activePasswordHash = user.password;
 
   // Transparent Lazy Migration: auto-upgrade plaintext to bcrypt in DB
   if (needsRehash) {
@@ -73,26 +119,13 @@ export async function loginAction(formData: FormData) {
         where: { id: user.id },
         data: { password: hashedPassword },
       });
+      activePasswordHash = hashedPassword;
     } catch (e) {
       console.error("Failed to upgrade legacy password hash:", e);
     }
   }
 
-  // Issue cryptographically signed session token
-  const token = createSessionToken(user.id);
-  const cookieStore = await cookies();
-  const secure = await shouldUseSecureCookie();
-
-  cookieStore.set(SESSION_COOKIE_NAME, token, {
-    path: "/",
-    httpOnly: true,
-    secure,
-    sameSite: "lax",
-    maxAge: SEVEN_DAYS_SECONDS,
-  });
-
-  // Clean up legacy plaintext cookie
-  cookieStore.delete(LEGACY_COOKIE_NAME);
+  await issueSignedSessionCookie(user.id, activePasswordHash);
 
   redirect("/dashboard");
 }
@@ -111,40 +144,27 @@ export async function switchDemoUserAction(idOrUsername: string) {
     where: {
       OR: [{ username: target }, { id: target }],
     },
-    select: { id: true },
+    select: { id: true, password: true },
   });
 
   if (!user) {
     try {
       revalidateTag("demo-users");
       revalidatePath("/login");
-    } catch {}
+    } catch (err) {
+      console.warn("Failed to revalidate demo-users after missing demo user:", err);
+    }
     return {
       error: "ข้อมูลบัญชีจำลองมีการอัปเดตใหม่ กรุณารีเฟรชหน้าเว็บแล้วคลิกอีกครั้ง",
     };
   }
 
-  // Issue legitimate signed token for 1-click testing
-  const token = createSessionToken(user.id);
-  const cookieStore = await cookies();
-  const secure = await shouldUseSecureCookie();
-
-  cookieStore.set(SESSION_COOKIE_NAME, token, {
-    path: "/",
-    httpOnly: true,
-    secure,
-    sameSite: "lax",
-    maxAge: SEVEN_DAYS_SECONDS,
-  });
-
-  cookieStore.delete(LEGACY_COOKIE_NAME);
+  await issueSignedSessionCookie(user.id, user.password);
 
   redirect("/dashboard");
 }
 
 export async function logoutAction() {
-  const cookieStore = await cookies();
-  cookieStore.delete(SESSION_COOKIE_NAME);
-  cookieStore.delete(LEGACY_COOKIE_NAME);
+  await clearSessionCookies();
   redirect("/login");
 }

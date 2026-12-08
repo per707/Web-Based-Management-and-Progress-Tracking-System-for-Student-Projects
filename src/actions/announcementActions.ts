@@ -4,6 +4,11 @@ import { revalidatePath } from "next/cache";
 import { getCurrentUser } from "@/lib/auth";
 import { isSuperAdmin } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
+import {
+  MAX_DESCRIPTION_LENGTH,
+  MAX_TITLE_LENGTH,
+  validateTextLength,
+} from "@/lib/textLimits";
 
 export async function createAnnouncementAction(formData: FormData) {
   const user = await getCurrentUser();
@@ -18,6 +23,11 @@ export async function createAnnouncementAction(formData: FormData) {
   if (!title || !content) {
     return { error: "กรุณาระบุหัวข้อและเนื้อหาประกาศ" };
   }
+
+  const titleErr = validateTextLength(title, MAX_TITLE_LENGTH, "หัวข้อประกาศ");
+  if (titleErr) return { error: titleErr };
+  const contentErr = validateTextLength(content, MAX_DESCRIPTION_LENGTH, "เนื้อหาประกาศ");
+  if (contentErr) return { error: contentErr };
 
   await prisma.announcement.create({
     data: {
@@ -82,10 +92,19 @@ export async function createAnnouncementAction(formData: FormData) {
   return { success: true };
 }
 
-export async function deleteAnnouncementAction(id: string) {
+export async function deleteAnnouncementAction(input: string | FormData) {
   const user = await getCurrentUser();
   if (!user || (user.role !== "INSTRUCTOR" && !isSuperAdmin(user))) {
     return { error: "ไม่มีสิทธิ์ลบประกาศ" };
+  }
+
+  const id =
+    typeof input === "string"
+      ? input.trim()
+      : ((input.get("announcementId") as string) || "").trim();
+
+  if (!id) {
+    return { error: "ไม่พบรหัสประกาศที่ต้องการลบ" };
   }
 
   const announcement = await prisma.announcement.findUnique({

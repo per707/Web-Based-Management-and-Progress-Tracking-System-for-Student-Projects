@@ -5,13 +5,21 @@
 import { Prisma } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 import { getSessionUser } from "@/lib/auth";
+import {
+  canExpertRespondToInvitation,
+  canMutateDefenseScheduleOrExpert,
+  canSubmitDefenseCondition,
+  parseBangkokDateTimeInput,
+} from "@/lib/actionGuards";
 import { getActiveTermInstructorIds, resolveTrackForStudent } from "@/lib/academic";
 import { isSuperAdmin, isDepartmentHeadUser, isGroupInstructor } from "@/lib/permissions";
 import { saveProtectedUpload, deleteProtectedFile } from "@/lib/fileStorage";
+import {
+  MAX_COMMENT_LENGTH,
+  MAX_TITLE_LENGTH,
+  validateTextLength,
+} from "@/lib/textLimits";
 import { prisma } from "@/lib/prisma";
-import { supabaseAdmin, SUBMISSIONS_BUCKET, isLocalStorageDriver } from "@/lib/supabase";
-import fs from "node:fs/promises";
-import path from "node:path";
 
 const ENGLISH_TITLE_REGEX = /^(?=.*[A-Za-z])[A-Za-z0-9\s.,:;'"+()\-_/&@#%?!]+$/;
 
@@ -109,6 +117,7 @@ async function checkCommitteeScheduleConflict(
 
   const conflictTimeStr = firstConflict.scheduledDate
     ? firstConflict.scheduledDate.toLocaleString("th-TH", {
+        timeZone: "Asia/Bangkok",
         dateStyle: "medium",
         timeStyle: "short",
       })
@@ -122,6 +131,9 @@ async function checkCommitteeScheduleConflict(
 export async function createProjectGroupAction(formData: FormData) {
   const user = await getSessionUser();
   if (!user) return { error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" };
+  if (user.role !== "STUDENT") {
+    return { error: "เฉพาะบัญชีนักศึกษาเท่านั้นที่สามารถสร้างกลุ่มโครงงานได้" };
+  }
 
   const titleTh = (formData.get("titleTh") as string)?.trim();
   const titleEn = (formData.get("titleEn") as string)?.trim();
@@ -130,6 +142,11 @@ export async function createProjectGroupAction(formData: FormData) {
     return { error: "กรุณาระบุชื่อโครงงานให้ครบทั้งภาษาไทยและภาษาอังกฤษ" };
   }
 
+  const titleThErr = validateTextLength(titleTh, MAX_TITLE_LENGTH, "ชื่อโครงงานภาษาไทย");
+  if (titleThErr) return { error: titleThErr };
+  const titleEnErr = validateTextLength(titleEn, MAX_TITLE_LENGTH, "ชื่อโครงงานภาษาอังกฤษ");
+  if (titleEnErr) return { error: titleEnErr };
+
   if (!ENGLISH_TITLE_REGEX.test(titleEn)) {
     return {
       error:
@@ -137,11 +154,29 @@ export async function createProjectGroupAction(formData: FormData) {
     };
   }
 
-  // Automatically inherit term & track from the group creator (LEADER)
-  const { term: activeTerm, track: resolvedTrack } = await resolveTrackForStudent({
-    programLevel: user.programLevel,
-    majorCode: user.majorCode,
-  });
+  // Automatically inherit term & track from student's enrolledTrackId first (prevents mixing across academic years)
+  let activeTerm: { id: string; academicYear: string; semester: number } | null = null;
+  let resolvedTrack: { id: string; termId: string; code: string; level: string } | null = null;
+
+  if (user.enrolledTrackId) {
+    const enrolled = await prisma.courseTrack.findUnique({
+      where: { id: user.enrolledTrackId },
+      include: { term: { select: { id: true, academicYear: true, semester: true } } },
+    });
+    if (enrolled) {
+      resolvedTrack = enrolled;
+      activeTerm = enrolled.term;
+    }
+  }
+
+  if (!resolvedTrack || !activeTerm) {
+    const fallback = await resolveTrackForStudent({
+      programLevel: user.programLevel,
+      majorCode: user.majorCode,
+    });
+    activeTerm = fallback.term;
+    resolvedTrack = fallback.track;
+  }
   const year = activeTerm?.academicYear || "2569";
   const prefix = `PRJ-${year}-`;
   const lockYear = parseInt(year, 10) || 2569;
@@ -149,7 +184,7 @@ export async function createProjectGroupAction(formData: FormData) {
   try {
     const txResult = await prisma.$transaction(async (tx) => {
       // Serialize group code issuance per academic year within this transaction
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(1001, ${lockYear})`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(1001, CAST(${lockYear} AS INTEGER))`;
 
       const existingMembership = await tx.groupMember.findFirst({
         where: { userId: user.id, status: "ACCEPTED" },
@@ -166,7 +201,7 @@ export async function createProjectGroupAction(formData: FormData) {
         FROM "ProjectGroup"
         WHERE "projectCode" LIKE ${prefix + "%"}
       `;
-      const nextNum = (maxRows[0]?.max_num ?? 0) + 1;
+      const nextNum = Number(maxRows[0]?.max_num ?? 0) + 1;
       const projectCode = `${prefix}${String(nextNum).padStart(3, "0")}`;
 
       await tx.projectGroup.create({
@@ -223,6 +258,11 @@ export async function updateProjectGroupAction(formData: FormData) {
   if (!groupId || !titleTh || !titleEn) {
     return { error: "กรุณาระบุชื่อโครงงานให้ครบทั้งภาษาไทยและภาษาอังกฤษ" };
   }
+
+  const titleThErr = validateTextLength(titleTh, MAX_TITLE_LENGTH, "ชื่อโครงงานภาษาไทย");
+  if (titleThErr) return { error: titleThErr };
+  const titleEnErr = validateTextLength(titleEn, MAX_TITLE_LENGTH, "ชื่อโครงงานภาษาอังกฤษ");
+  if (titleEnErr) return { error: titleEnErr };
 
   if (!ENGLISH_TITLE_REGEX.test(titleEn)) {
     return {
@@ -319,7 +359,7 @@ export async function removeMemberAction(groupId: string, targetUserId: string) 
   const isLeader = group.members.some(
     (m) => m.userId === user.id && m.roleInGroup === "LEADER" && m.status === "ACCEPTED"
   );
-  if (!isLeader && user.role !== "ADMIN") {
+  if (!isLeader && !isSuperAdmin(user)) {
     return { error: "เฉพาะหัวหน้ากลุ่มเท่านั้นที่มีสิทธิ์ลบสมาชิก" };
   }
 
@@ -329,9 +369,19 @@ export async function removeMemberAction(groupId: string, targetUserId: string) 
 
   const targetMembership = group.members.find((m) => m.userId === targetUserId);
   if (targetMembership) {
-    await prisma.groupMember.delete({
-      where: { id: targetMembership.id },
+    if (targetMembership.roleInGroup === "LEADER") {
+      return { error: "ไม่สามารถลบหัวหน้ากลุ่มออกจากกลุ่มโครงงานได้" };
+    }
+    const deleted = await prisma.groupMember.deleteMany({
+      where: {
+        id: targetMembership.id,
+        roleInGroup: { not: "LEADER" },
+        group: { isLocked: false },
+      },
     });
+    if (deleted.count === 0) {
+      return { error: "ไม่สามารถลบสมาชิกได้เนื่องจากกลุ่มถูกล็อกแล้วหรือข้อมูลถูกเปลี่ยนแปลง" };
+    }
   }
 
   revalidatePath("/", "layout");
@@ -376,7 +426,21 @@ export async function disbandProjectGroupAction(groupId: string) {
 
   const group = await prisma.projectGroup.findUnique({
     where: { id: groupId },
-    include: { members: true, submissions: true },
+    include: {
+      members: true,
+      submissions: { select: { filePath: true, signedBackupUrl: true } },
+      topicDefense: {
+        select: {
+          tk1FileUrl: true,
+          tk1SignedBackupUrl: true,
+          presentationUrl: true,
+          conditionFile: true,
+        },
+      },
+      assignmentSubmissions: {
+        include: { items: { select: { filePath: true } } },
+      },
+    },
   });
 
   if (!group) return { error: "ไม่พบข้อมูลกลุ่มโครงงาน" };
@@ -388,31 +452,61 @@ export async function disbandProjectGroupAction(groupId: string) {
   const isLeader = group.members.some(
     (m) => m.userId === user.id && m.roleInGroup === "LEADER" && m.status === "ACCEPTED"
   );
-  if (!isLeader && user.role !== "ADMIN") {
+  if (!isLeader && !isSuperAdmin(user)) {
     return { error: "เฉพาะหัวหน้ากลุ่มเท่านั้นที่มีสิทธิ์ยุบกลุ่มโครงงาน" };
   }
 
-  // Clean up any uploaded physical files from configured storage before deleting group
+  const filesToDelete = new Set<string>();
   for (const sub of group.submissions) {
-    if (sub.filePath) {
-      const fileName = path.basename(sub.filePath);
-      if (!isLocalStorageDriver()) {
-        try {
-          await supabaseAdmin.storage.from(SUBMISSIONS_BUCKET).remove([fileName]);
-        } catch (err) {
-          console.warn("Could not remove file from Supabase Storage during group disband:", err);
-        }
-      }
-      const filePath = path.join(process.cwd(), "uploads", fileName);
-      const legacyPath = path.join(process.cwd(), "public", "uploads", fileName);
-      try { await fs.unlink(filePath); } catch {}
-      try { await fs.unlink(legacyPath); } catch {}
+    if (sub.filePath) filesToDelete.add(sub.filePath);
+    if (sub.signedBackupUrl) filesToDelete.add(sub.signedBackupUrl);
+  }
+  if (group.topicDefense) {
+    for (const fp of [
+      group.topicDefense.tk1FileUrl,
+      group.topicDefense.tk1SignedBackupUrl,
+      group.topicDefense.presentationUrl,
+      group.topicDefense.conditionFile,
+    ]) {
+      if (fp) filesToDelete.add(fp);
+    }
+  }
+  for (const asg of group.assignmentSubmissions) {
+    for (const item of asg.items) {
+      if (item.filePath) filesToDelete.add(item.filePath);
     }
   }
 
-  await prisma.projectGroup.delete({
-    where: { id: groupId },
-  });
+  try {
+    const txRes = await prisma.$transaction(async (tx) => {
+      const lockedRows = await tx.$queryRaw<Array<{ id: string; isLocked: boolean }>>`
+        SELECT id, "isLocked" FROM "ProjectGroup"
+        WHERE id = ${groupId}
+        FOR UPDATE
+      `;
+      const locked = lockedRows[0];
+      if (!locked) {
+        return { error: "ไม่พบข้อมูลกลุ่มโครงงาน" };
+      }
+      if (locked.isLocked) {
+        return { error: "กลุ่มได้รับการตอบรับจากอาจารย์ที่ปรึกษาแล้ว ไม่สามารถยุบกลุ่มได้" };
+      }
+      await tx.projectGroup.delete({ where: { id: groupId } });
+      return { success: true };
+    });
+    if ("error" in txRes && txRes.error) {
+      return txRes;
+    }
+  } catch (err) {
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2025") {
+      return { error: "ไม่พบข้อมูลกลุ่มโครงงาน (อาจถูกยุบไปแล้ว)" };
+    }
+    throw err;
+  }
+
+  for (const fp of filesToDelete) {
+    await deleteProtectedFile(fp);
+  }
 
   revalidatePath("/", "layout");
   return { success: true };
@@ -440,10 +534,21 @@ export async function inviteMemberAction(groupId: string, studentCode: string) {
 
   const targetStudent = await prisma.user.findFirst({
     where: { studentCode: studentCode.trim(), role: "STUDENT" },
+    include: {
+      enrolledTrack: { select: { termId: true } },
+    },
   });
 
   if (!targetStudent) {
     return { error: `ไม่พบนักศึกษารหัส ${studentCode}` };
+  }
+
+  // Enforce same AcademicTerm (prevents mixing students from different enrollment years)
+  const targetTermId = targetStudent.enrolledTrack?.termId || null;
+  if (group.termId && targetTermId && group.termId !== targetTermId) {
+    return {
+      error: "ไม่สามารถเชิญนักศึกษาต่างภาคเรียนหรือคนละปีการศึกษาเข้ากลุ่มเดียวกันได้",
+    };
   }
 
   // Enforce same program level (PVC with PVC, PVS with PVS; cross-major within same level IS allowed!)
@@ -476,14 +581,21 @@ export async function inviteMemberAction(groupId: string, studentCode: string) {
     return { error: "ส่งคำเชิญให้นักศึกษาท่านนี้แล้ว" };
   }
 
-  await prisma.groupMember.create({
-    data: {
-      groupId,
-      userId: targetStudent.id,
-      roleInGroup: "MEMBER",
-      status: "PENDING", // Requires acceptance
-    },
-  });
+  try {
+    await prisma.groupMember.create({
+      data: {
+        groupId,
+        userId: targetStudent.id,
+        roleInGroup: "MEMBER",
+        status: "PENDING", // Requires acceptance
+      },
+    });
+  } catch (err) {
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
+      return { error: "ส่งคำเชิญให้นักศึกษาท่านนี้แล้ว" };
+    }
+    throw err;
+  }
 
   revalidatePath("/", "layout");
   return { success: true };
@@ -505,6 +617,10 @@ export async function respondInvitationAction(membershipId: string, accept: bool
         return { error: "ไม่พบคำเชิญหรือคุณไม่มีสิทธิ์ตอบรับคำเชิญนี้" };
       }
 
+      if (membership.status !== "PENDING") {
+        return { error: "คำเชิญนี้ได้รับการดำเนินการไปแล้ว" };
+      }
+
       if (accept) {
         // 1. Check if group is already locked or not in FORMING state
         if (membership.group.isLocked || membership.group.status !== "FORMING") {
@@ -515,7 +631,20 @@ export async function respondInvitationAction(membershipId: string, accept: bool
           };
         }
 
-        // Enforce same program level (cross-major within same level is allowed)
+        // Enforce same AcademicTerm and program level (cross-major within same level & term is allowed)
+        if (membership.group.termId && user.enrolledTrackId) {
+          const responderTrack = await tx.courseTrack.findUnique({
+            where: { id: user.enrolledTrackId },
+            select: { termId: true },
+          });
+          if (responderTrack?.termId && responderTrack.termId !== membership.group.termId) {
+            await tx.groupMember.delete({ where: { id: membershipId } });
+            return {
+              error: "ไม่สามารถตอบรับคำเชิญข้ามภาคเรียนหรือคนละปีการศึกษาได้",
+            };
+          }
+        }
+
         const groupLevel = membership.group.track?.level;
         if (groupLevel && user.programLevel && user.programLevel !== groupLevel) {
           await tx.groupMember.delete({ where: { id: membershipId } });
@@ -556,9 +685,16 @@ export async function respondInvitationAction(membershipId: string, accept: bool
           },
         });
       } else {
-        await tx.groupMember.delete({
-          where: { id: membershipId },
+        const deleted = await tx.groupMember.deleteMany({
+          where: {
+            id: membershipId,
+            userId: user.id,
+            status: "PENDING",
+          },
         });
+        if (deleted.count === 0) {
+          return { error: "คำเชิญนี้ได้รับการดำเนินการไปแล้ว" };
+        }
       }
 
       return { success: true };
@@ -583,11 +719,15 @@ export async function requestAdvisorAction(formData: FormData) {
   const groupId = (formData.get("groupId") as string)?.trim();
   const advisorId = (formData.get("advisorId") as string)?.trim();
   const tk1Note = (formData.get("tk1Note") as string)?.trim() || "";
-  const file = formData.get("file") as File | null;
+  const fileEntry = formData.get("file");
+  const file = fileEntry instanceof File ? fileEntry : null;
 
   if (!groupId || !advisorId) {
     return { error: "ข้อมูลกลุ่มหรืออาจารย์ที่ปรึกษาไม่ครบถ้วน" };
   }
+
+  const tk1NoteErr = validateTextLength(tk1Note, MAX_COMMENT_LENGTH, "ข้อความถึงอาจารย์ที่ปรึกษา");
+  if (tk1NoteErr) return { error: tk1NoteErr };
 
   const [group, advisorUser, activeInstructorIds] = await Promise.all([
     prisma.projectGroup.findUnique({
@@ -651,15 +791,25 @@ export async function requestAdvisorAction(formData: FormData) {
   const nextTk1FileUrl = uploaded.filePath;
   const nextTk1FileName = uploaded.fileName;
 
-  await prisma.$transaction([
-    prisma.projectGroup.update({
-      where: { id: groupId },
+  const txReq = await prisma.$transaction(async (tx) => {
+    const updatedGroup = await tx.projectGroup.updateMany({
+      where: {
+        id: groupId,
+        isLocked: false,
+        status: "FORMING",
+      },
       data: {
         advisorId,
         status: "PENDING_ADVISOR",
       },
-    }),
-    prisma.topicDefense.upsert({
+    });
+    if (updatedGroup.count === 0) {
+      return {
+        error: "สถานะกลุ่มมีการเปลี่ยนแปลงแล้ว ไม่สามารถยื่นขออาจารย์ที่ปรึกษาได้ กรุณารีเฟรชหน้าจอ",
+      };
+    }
+
+    await tx.topicDefense.upsert({
       where: { groupId },
       create: {
         groupId,
@@ -676,8 +826,14 @@ export async function requestAdvisorAction(formData: FormData) {
         tk1FileName: nextTk1FileName,
         tk1Note: tk1Note || group.topicDefense?.tk1Note || null,
       },
-    }),
-  ]);
+    });
+    return { success: true };
+  });
+
+  if ("error" in txReq && txReq.error) {
+    await deleteProtectedFile(nextTk1FileUrl);
+    return txReq;
+  }
 
   if (
     previousTk1Url &&
@@ -710,17 +866,24 @@ export async function cancelAdvisorRequestAction(groupId: string) {
   const isLeader = group.members.some(
     (m) => m.userId === user.id && m.roleInGroup === "LEADER" && m.status === "ACCEPTED"
   );
-  if (!isLeader && user.role !== "ADMIN") {
+  if (!isLeader && !isSuperAdmin(user)) {
     return { error: "เฉพาะหัวหน้าโครงงานเท่านั้นที่มีสิทธิ์ยกเลิกคำขออาจารย์ที่ปรึกษา" };
   }
 
-  await prisma.projectGroup.update({
-    where: { id: groupId },
+  const canceled = await prisma.projectGroup.updateMany({
+    where: {
+      id: groupId,
+      isLocked: false,
+      status: "PENDING_ADVISOR",
+    },
     data: {
       advisorId: null,
       status: "FORMING",
     },
   });
+  if (canceled.count === 0) {
+    return { error: "สถานะคำขออาจารย์ที่ปรึกษามีการเปลี่ยนแปลงแล้ว กรุณารีเฟรชหน้าจอ" };
+  }
 
   revalidatePath("/", "layout");
   return { success: true };
@@ -844,9 +1007,13 @@ export async function studentSubmitTk1Action(formData: FormData) {
   const groupId = (formData.get("groupId") as string)?.trim();
   const tk1Note = (formData.get("tk1Note") as string)?.trim() || "";
   const usePreparedFile = formData.get("usePreparedFile") === "1";
-  const file = formData.get("file") as File | null;
+  const fileEntry = formData.get("file");
+  const file = fileEntry instanceof File ? fileEntry : null;
 
   if (!groupId) return { error: "ไม่พบข้อมูลกลุ่มโครงงาน" };
+
+  const tk1NoteErr = validateTextLength(tk1Note, MAX_COMMENT_LENGTH, "คำชี้แจงประกอบ ทค.1");
+  if (tk1NoteErr) return { error: tk1NoteErr };
 
   const group = await prisma.projectGroup.findUnique({
     where: { id: groupId },
@@ -881,6 +1048,12 @@ export async function studentSubmitTk1Action(formData: FormData) {
   let tk1FileName: string;
 
   if (file && file.size > 0) {
+    if (currentTk1Status === "INSTRUCTOR_APPROVED") {
+      return {
+        error:
+          "เอกสาร ทค.1 ผ่านการลงนามจากอาจารย์ที่ปรึกษาและอาจารย์ประจำวิชาแล้ว กรุณาส่งต่อไฟล์ที่มีลายเซ็นเดิมไปยังหัวหน้าแผนก (หากต้องการแก้ไขไฟล์ใหม่ กรุณาติดต่ออาจารย์ประจำวิชา)",
+      };
+    }
     const uploaded = await saveProtectedUpload({
       file,
       prefix: `tk1_${groupId}`,
@@ -916,29 +1089,54 @@ export async function studentSubmitTk1Action(formData: FormData) {
       ? "PENDING_DEPT_HEAD"
       : "PENDING_INSTRUCTOR";
 
-  await prisma.topicDefense.upsert({
-    where: { groupId },
-    create: {
-      groupId,
-      status: "WAITING_TK1",
-      tk1Status: nextTk1Status,
-      tk1SubmittedAt: new Date(),
-      tk1FileUrl,
-      tk1FileName,
-      tk1Note: tk1Note || null,
-    },
-    update: {
-      status: "WAITING_TK1",
-      tk1Status: nextTk1Status,
-      tk1SubmittedAt: new Date(),
-      tk1FileUrl,
-      tk1FileName,
-      tk1Note: tk1Note || group.topicDefense?.tk1Note || null,
-      ...(nextTk1Status === "PENDING_DEPT_HEAD"
-        ? { tk1DeptHeadComment: null }
-        : { tk1InstructorComment: null, tk1DeptHeadComment: null }),
-    },
-  });
+  const uploadedNewFile = Boolean(file && file.size > 0);
+  if (group.topicDefense) {
+    const updatedTk1 = await prisma.topicDefense.updateMany({
+      where: {
+        groupId,
+        tk1Status: currentTk1Status,
+      },
+      data: {
+        status: "WAITING_TK1",
+        tk1Status: nextTk1Status,
+        tk1SubmittedAt: new Date(),
+        tk1FileUrl,
+        tk1FileName,
+        tk1Note: tk1Note || group.topicDefense.tk1Note || null,
+        ...(nextTk1Status === "PENDING_DEPT_HEAD"
+          ? { tk1DeptHeadComment: null }
+          : { tk1InstructorComment: null, tk1DeptHeadComment: null }),
+      },
+    });
+    if (updatedTk1.count === 0) {
+      if (uploadedNewFile && tk1FileUrl !== previousTk1Url && tk1FileUrl !== backupSignedUrl) {
+        await deleteProtectedFile(tk1FileUrl);
+      }
+      return { error: "สถานะเอกสาร ทค.1 มีการเปลี่ยนแปลงแล้ว กรุณารีเฟรชหน้าจอ" };
+    }
+  } else {
+    try {
+      await prisma.topicDefense.create({
+        data: {
+          groupId,
+          status: "WAITING_TK1",
+          tk1Status: nextTk1Status,
+          tk1SubmittedAt: new Date(),
+          tk1FileUrl,
+          tk1FileName,
+          tk1Note: tk1Note || null,
+        },
+      });
+    } catch (err) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
+        if (uploadedNewFile) {
+          await deleteProtectedFile(tk1FileUrl);
+        }
+        return { error: "สถานะเอกสาร ทค.1 มีการเปลี่ยนแปลงแล้ว กรุณารีเฟรชหน้าจอ" };
+      }
+      throw err;
+    }
+  }
 
   if (
     previousTk1Url &&
@@ -1024,6 +1222,9 @@ export async function instructorReviewTk1Action(formData: FormData) {
   if (!groupId || !["APPROVE", "REQUEST_CHANGES"].includes(decision)) {
     return { error: "ข้อมูลการพิจารณา ทค.1 ไม่ถูกต้อง" };
   }
+
+  const commentErr = validateTextLength(comment, MAX_COMMENT_LENGTH, "ความเห็นอาจารย์ประจำวิชา");
+  if (commentErr) return { error: commentErr };
 
   const group = await prisma.projectGroup.findUnique({
     where: { id: groupId },
@@ -1142,6 +1343,9 @@ export async function deptHeadReviewTk1Action(formData: FormData) {
     return { error: "ข้อมูลการลงนามไม่ถูกต้อง" };
   }
 
+  const commentErr = validateTextLength(comment, MAX_COMMENT_LENGTH, "ความเห็นหัวหน้าแผนกวิชา");
+  if (commentErr) return { error: commentErr };
+
   const group = await prisma.projectGroup.findUnique({
     where: { id: groupId },
     include: {
@@ -1238,6 +1442,9 @@ export async function studentInviteExpertAction(formData: FormData) {
     return { error: "กรุณาเลือกอาจารย์ผู้เชี่ยวชาญที่ต้องการเชิญ" };
   }
 
+  const inviteErr = validateTextLength(expertInviteDetails, MAX_COMMENT_LENGTH, "ข้อความเชิญผู้เชี่ยวชาญ");
+  if (inviteErr) return { error: inviteErr };
+
   const group = await prisma.projectGroup.findUnique({
     where: { id: groupId },
     include: { members: true, topicDefense: true, track: true },
@@ -1249,6 +1456,11 @@ export async function studentInviteExpertAction(formData: FormData) {
   }
   if (group.topicDefense?.tk1Status !== "APPROVED") {
     return { error: "ต้องผ่านการอนุมัติ ทค.1 ครบ 3 ท่าน (ที่ปรึกษา → ประจำวิชา → หัวหน้าแผนก) ก่อนจึงจะเชิญผู้เชี่ยวชาญเพื่อนัดสอบได้" };
+  }
+  if (!canMutateDefenseScheduleOrExpert(group.topicDefense?.status) && !isSuperAdmin(user)) {
+    return {
+      error: "โครงงานอยู่ระหว่างการสอบหรือผ่านการพิจารณาแล้ว ไม่สามารถเชิญหรือเปลี่ยนอาจารย์ผู้เชี่ยวชาญได้",
+    };
   }
   if (group.track && !group.track.isTopicDefenseOpen && !isSuperAdmin(user)) {
     return { error: "ขณะนี้อาจารย์ประจำวิชาปิดรับคำร้องการสอบนำเสนอหัวข้อของสาขานี้ชั่วคราว" };
@@ -1283,9 +1495,13 @@ export async function studentInviteExpertAction(formData: FormData) {
     };
   }
 
-  await prisma.$transaction([
-    prisma.topicDefense.update({
-      where: { groupId },
+  const currentDefenseStatus = group.topicDefense.status;
+  const txInvite = await prisma.$transaction(async (tx) => {
+    const updated = await tx.topicDefense.updateMany({
+      where: {
+        groupId,
+        ...(isSuperAdmin(user) ? {} : { status: currentDefenseStatus }),
+      },
       data: {
         expertId,
         expertInviteDetails,
@@ -1293,13 +1509,23 @@ export async function studentInviteExpertAction(formData: FormData) {
         status: "EXPERT_PENDING",
         expertRespondedAt: null,
         expertRejectReason: null,
+        ...(currentDefenseStatus === "SCHEDULED"
+          ? { scheduledDate: null, proposedDate: null, room: null }
+          : {}),
       },
-    }),
-    prisma.projectGroup.update({
+    });
+    if (updated.count === 0) {
+      return { error: "สถานะการสอบมีการเปลี่ยนแปลงแล้ว กรุณารีเฟรชหน้าจอ" };
+    }
+    await tx.projectGroup.update({
       where: { id: groupId },
       data: { status: "TOPIC_DEFENSE_REQUESTED" },
-    }),
-  ]);
+    });
+    return { success: true };
+  });
+  if ("error" in txInvite && txInvite.error) {
+    return txInvite;
+  }
 
   // Experts rely on live sidebar badge (/defense) rather than bell notifications
 
@@ -1338,9 +1564,12 @@ export async function studentCancelOrReinviteExpertAction(formData: FormData) {
     };
   }
 
-  await prisma.$transaction([
-    prisma.topicDefense.update({
-      where: { groupId },
+  const txCancelExpert = await prisma.$transaction(async (tx) => {
+    const updated = await tx.topicDefense.updateMany({
+      where: {
+        groupId,
+        ...(isSuperAdmin(user) ? {} : { status: currentDefenseStatus }),
+      },
       data: {
         expertId: null,
         expertStatus: "NONE",
@@ -1352,16 +1581,21 @@ export async function studentCancelOrReinviteExpertAction(formData: FormData) {
         instructorRequestDetails: null,
         expertExamComment: null,
       },
-    }),
-    ...(group.status === "TOPIC_DEFENSE_REQUESTED" || group.status === "TOPIC_DEFENSE_SCHEDULED"
-      ? [
-          prisma.projectGroup.update({
-            where: { id: groupId },
-            data: { status: "ADVISOR_ACCEPTED" },
-          }),
-        ]
-      : []),
-  ]);
+    });
+    if (updated.count === 0) {
+      return { error: "สถานะการสอบมีการเปลี่ยนแปลงแล้ว กรุณารีเฟรชหน้าจอ" };
+    }
+    if (group.status === "TOPIC_DEFENSE_REQUESTED" || group.status === "TOPIC_DEFENSE_SCHEDULED") {
+      await tx.projectGroup.update({
+        where: { id: groupId },
+        data: { status: "ADVISOR_ACCEPTED" },
+      });
+    }
+    return { success: true };
+  });
+  if ("error" in txCancelExpert && txCancelExpert.error) {
+    return txCancelExpert;
+  }
 
   revalidatePath("/", "layout");
   return { success: true };
@@ -1374,6 +1608,13 @@ export async function expertWithdrawDefenseAction(formData: FormData) {
   const defenseId = (formData.get("defenseId") as string)?.trim();
   const groupIdRaw = (formData.get("groupId") as string)?.trim();
   const reason = (formData.get("reason") as string)?.trim() || "ติดภารกิจกะทันหัน";
+
+  if (!defenseId && !groupIdRaw) {
+    return { error: "ไม่พบรหัสข้อมูลการสอบที่ต้องการถอนตัว" };
+  }
+
+  const reasonErr = validateTextLength(reason, MAX_COMMENT_LENGTH, "เหตุผล");
+  if (reasonErr) return { error: reasonErr };
 
   const defense = await prisma.topicDefense.findFirst({
     where: defenseId ? { id: defenseId } : { groupId: groupIdRaw },
@@ -1446,6 +1687,9 @@ export async function expertRespondDefenseInvitationAction(formData: FormData) {
 
   if (!defenseId) return { error: "ไม่พบข้อมูลการสอบ" };
 
+  const reasonErr = validateTextLength(reason, MAX_COMMENT_LENGTH, "เหตุผล");
+  if (reasonErr) return { error: reasonErr };
+
   const defense = await prisma.topicDefense.findUnique({
     where: { id: defenseId },
     include: { group: { include: { members: true } } },
@@ -1455,11 +1699,26 @@ export async function expertRespondDefenseInvitationAction(formData: FormData) {
   if (defense.expertId !== user.id && !isSuperAdmin(user)) {
     return { error: "คุณไม่มีสิทธิ์ตอบรับคำเชิญนี้" };
   }
+  if (responseType !== "ACCEPT" && responseType !== "REJECT") {
+    return { error: "รูปแบบการตอบรับคำเชิญไม่ถูกต้อง" };
+  }
+  if (!canExpertRespondToInvitation(defense) && !isSuperAdmin(user)) {
+    return { error: "คำเชิญนี้ถูกดำเนินการไปแล้ว หรือสถานะการสอบไม่อนุญาตให้เปลี่ยนคำตอบ" };
+  }
 
   const isAccept = responseType === "ACCEPT";
 
-  await prisma.topicDefense.update({
-    where: { id: defenseId },
+  const updated = await prisma.topicDefense.updateMany({
+    where: {
+      id: defenseId,
+      ...(isSuperAdmin(user)
+        ? {}
+        : {
+            expertId: user.id,
+            expertStatus: "PENDING",
+            status: { notIn: ["IN_PROGRESS", "PASSED", "CONDITIONAL_PASSED"] },
+          }),
+    },
     data: {
       expertStatus: isAccept ? "ACCEPTED" : "REJECTED",
       expertRespondedAt: new Date(),
@@ -1467,6 +1726,9 @@ export async function expertRespondDefenseInvitationAction(formData: FormData) {
       status: isAccept ? "EXPERT_ACCEPTED" : "WAITING_EXPERT",
     },
   });
+  if (updated.count === 0) {
+    return { error: "คำเชิญนี้ถูกดำเนินการไปแล้ว กรุณารีเฟรชหน้าจอ" };
+  }
 
   // Notify group members
   if (defense.group.members.length > 0) {
@@ -1498,7 +1760,8 @@ export async function studentRequestInstructorDefenseAction(formData: FormData) 
   const instructorRequestDetails = (formData.get("instructorRequestDetails") as string)?.trim() || "";
   const hasPresentationLink = formData.has("presentationLink");
   const parsedLink = normalizeHttpUrl(formData.get("presentationLink") as string | null);
-  const file = formData.get("file") as File | null;
+  const fileEntry = formData.get("file");
+  const file = fileEntry instanceof File ? fileEntry : null;
 
   if (parsedLink.error) {
     return { error: parsedLink.error };
@@ -1507,6 +1770,13 @@ export async function studentRequestInstructorDefenseAction(formData: FormData) 
   if (!groupId || !proposedDateStr) {
     return { error: "กรุณาระบุวันและเวลาที่เสนอขอเข้าสอบ" };
   }
+
+  const detailsErr = validateTextLength(
+    instructorRequestDetails,
+    MAX_COMMENT_LENGTH,
+    "รายละเอียดเพิ่มเติมถึงอาจารย์ประจำวิชา"
+  );
+  if (detailsErr) return { error: detailsErr };
 
   const group = await prisma.projectGroup.findUnique({
     where: { id: groupId },
@@ -1534,9 +1804,14 @@ export async function studentRequestInstructorDefenseAction(formData: FormData) 
   if (group.topicDefense?.expertStatus !== "ACCEPTED") {
     return { error: "ต้องได้รับการตอบรับจากอาจารย์ผู้เชี่ยวชาญก่อน จึงจะยื่นขอสอบต่ออาจารย์ประจำวิชาได้" };
   }
+  if (!canMutateDefenseScheduleOrExpert(group.topicDefense?.status) && !isSuperAdmin(user)) {
+    return {
+      error: "โครงงานอยู่ระหว่างการสอบหรือผ่านการพิจารณาแล้ว ไม่สามารถส่งคำร้องนัดสอบใหม่ได้",
+    };
+  }
 
-  const proposedDate = new Date(proposedDateStr);
-  if (Number.isNaN(proposedDate.getTime())) {
+  const proposedDate = parseBangkokDateTimeInput(proposedDateStr);
+  if (!proposedDate) {
     return { error: "รูปแบบวันและเวลาสอบไม่ถูกต้อง" };
   }
 
@@ -1550,6 +1825,7 @@ export async function studentRequestInstructorDefenseAction(formData: FormData) 
     return { error: conflictError };
   }
 
+  const previousPresentationUrl = group.topicDefense.presentationUrl;
   let presentationUrl: string | null = null;
   if (file && file.size > 0) {
     const uploaded = await saveProtectedUpload({
@@ -1563,25 +1839,52 @@ export async function studentRequestInstructorDefenseAction(formData: FormData) 
     presentationUrl = uploaded.filePath;
   }
 
-  const targetRoom = room || "ตามที่อาจารย์นัดหมาย";
+  const roomErr = validateTextLength(room, MAX_TITLE_LENGTH, "ห้องสอบหรือช่องทางนัดสอบ");
+  if (roomErr) return { error: roomErr };
 
-  await prisma.$transaction([
-    prisma.topicDefense.update({
-      where: { groupId },
+  const targetRoom = room || "ตามที่อาจารย์นัดหมาย";
+  const currentDefenseStatus = group.topicDefense.status;
+
+  const txScheduleReq = await prisma.$transaction(async (tx) => {
+    const updated = await tx.topicDefense.updateMany({
+      where: {
+        groupId,
+        ...(isSuperAdmin(user) ? {} : { status: currentDefenseStatus }),
+      },
       data: {
         proposedDate,
         room: targetRoom,
         instructorRequestDetails,
-        presentationUrl: presentationUrl || group.topicDefense.presentationUrl,
+        presentationUrl: presentationUrl || group.topicDefense?.presentationUrl || null,
         ...(hasPresentationLink ? { presentationLink: parsedLink.value } : {}),
         status: "INSTRUCTOR_REQUESTED",
+        ...(currentDefenseStatus === "SCHEDULED" ? { scheduledDate: null } : {}),
       },
-    }),
-    prisma.projectGroup.update({
+    });
+    if (updated.count === 0) {
+      return { error: "สถานะการสอบมีการเปลี่ยนแปลงแล้ว กรุณารีเฟรชหน้าจอ" };
+    }
+    await tx.projectGroup.update({
       where: { id: groupId },
       data: { status: "TOPIC_DEFENSE_REQUESTED" },
-    }),
-  ]);
+    });
+    return { success: true };
+  });
+
+  if ("error" in txScheduleReq && txScheduleReq.error) {
+    if (presentationUrl) {
+      await deleteProtectedFile(presentationUrl);
+    }
+    return txScheduleReq;
+  }
+
+  if (
+    presentationUrl &&
+    previousPresentationUrl &&
+    presentationUrl !== previousPresentationUrl
+  ) {
+    await deleteProtectedFile(previousPresentationUrl);
+  }
 
   // Track Instructors rely on live sidebar badge (/defense) rather than bell notifications
 
@@ -1672,7 +1975,7 @@ export async function instructorApproveDefenseRequestAction(formData: FormData) 
       data: group.members.map((m) => ({
         userId: m.userId,
         title: "อาจารย์ประจำวิชาอนุญาตให้สอบหัวข้อแล้ว 📅",
-        message: `ตารางสอบกลุ่ม ${group.projectCode || ""} (${group.titleTh}) วันที่ ${scheduledDate.toLocaleString("th-TH", { dateStyle: "medium", timeStyle: "short" })} สถานที่: ${group.topicDefense?.room || "ห้องสอบโครงงาน"}`,
+        message: `ตารางสอบกลุ่ม ${group.projectCode || ""} (${group.titleTh}) วันที่ ${scheduledDate.toLocaleString("th-TH", { timeZone: "Asia/Bangkok", dateStyle: "medium", timeStyle: "short" })} สถานที่: ${group.topicDefense?.room || "ห้องสอบโครงงาน"}`,
         link: "/defense",
       })),
     });
@@ -1689,6 +1992,9 @@ export async function defensePostponeOrRejectScheduleAction(formData: FormData) 
   const groupId = (formData.get("groupId") as string)?.trim();
   const reason = (formData.get("reason") as string)?.trim() || "";
   if (!groupId) return { error: "ไม่พบข้อมูลกลุ่มโครงงาน" };
+
+  const reasonErr = validateTextLength(reason, MAX_COMMENT_LENGTH, "เหตุผลในการขอเลื่อนสอบ");
+  if (reasonErr) return { error: reasonErr };
 
   const group = await prisma.projectGroup.findUnique({
     where: { id: groupId },
@@ -1742,21 +2048,31 @@ export async function defensePostponeOrRejectScheduleAction(formData: FormData) 
     ? `${actorLabel}ขอเลื่อน/เปลี่ยนวันสอบ: ${reason}`
     : `${actorLabel}ขอเลื่อนวันสอบ — กรุณาเลือกวันและเวลาใหม่`;
 
-  await prisma.$transaction([
-    prisma.topicDefense.update({
-      where: { groupId },
+  const txPostpone = await prisma.$transaction(async (tx) => {
+    const updated = await tx.topicDefense.updateMany({
+      where: {
+        groupId,
+        status: currentStatus,
+      },
       data: {
         status: nextStatus,
         scheduledDate: null,
         proposedDate: null,
         examNote: noteText,
       },
-    }),
-    prisma.projectGroup.update({
+    });
+    if (updated.count === 0) {
+      return { error: "สถานะการสอบมีการเปลี่ยนแปลงแล้ว กรุณารีเฟรชหน้าจอ" };
+    }
+    await tx.projectGroup.update({
       where: { id: groupId },
       data: { status: "ADVISOR_ACCEPTED" },
-    }),
-  ]);
+    });
+    return { success: true };
+  });
+  if ("error" in txPostpone && txPostpone.error) {
+    return txPostpone;
+  }
 
   if (!isMember && group.members.length > 0) {
     await prisma.notification.createMany({
@@ -1797,10 +2113,13 @@ export async function instructorStartDefenseExamAction(formData: FormData) {
     return { error: "สามารถกดเริ่มสอบได้เฉพาะกลุ่มที่อนุญาตให้สอบแล้วเท่านั้น" };
   }
 
-  await prisma.topicDefense.update({
-    where: { groupId },
+  const started = await prisma.topicDefense.updateMany({
+    where: { groupId, status: "SCHEDULED" },
     data: { status: "IN_PROGRESS" },
   });
+  if (started.count === 0) {
+    return { error: "สถานะการสอบมีการเปลี่ยนแปลงแล้ว กรุณารีเฟรชหน้าจอ" };
+  }
 
   if (group.members.length > 0) {
     await prisma.notification.createMany({
@@ -1841,10 +2160,13 @@ export async function instructorRevertStartDefenseAction(formData: FormData) {
     return { error: "สามารถย้อนกลับไปรอสอบได้เฉพาะกลุ่มที่อยู่ในสถานะกำลังสอบเท่านั้น" };
   }
 
-  await prisma.topicDefense.update({
-    where: { groupId },
+  const reverted = await prisma.topicDefense.updateMany({
+    where: { groupId, status: "IN_PROGRESS" },
     data: { status: "SCHEDULED" },
   });
+  if (reverted.count === 0) {
+    return { error: "สถานะการสอบมีการเปลี่ยนแปลงแล้ว กรุณารีเฟรชหน้าจอ" };
+  }
 
   revalidatePath("/", "layout");
   return { success: true };
@@ -1900,6 +2222,14 @@ export async function saveCommitteeDefenseCommentAction(formData: FormData) {
   if (hasCondition && !conditionDetail) {
     return { error: "กรุณาระบุรายละเอียดเงื่อนไขที่ต้องแก้ไขในส่วนของท่าน" };
   }
+  const commentErr = validateTextLength(comment, MAX_COMMENT_LENGTH, "ความเห็นกรรมการ");
+  if (commentErr) return { error: commentErr };
+  const conditionErr = validateTextLength(
+    conditionDetail,
+    MAX_COMMENT_LENGTH,
+    "รายละเอียดเงื่อนไขที่ต้องแก้ไข"
+  );
+  if (conditionErr) return { error: conditionErr };
 
   const group = await prisma.projectGroup.findUnique({
     where: { id: groupId },
@@ -1996,6 +2326,9 @@ export async function instructorApproveWithoutDefenseAction(formData: FormData) 
 
   if (!groupId) return { error: "ไม่พบข้อมูลกลุ่มโครงงาน" };
 
+  const examNoteErr = validateTextLength(examNote, MAX_COMMENT_LENGTH, "หมายเหตุผลการพิจารณา");
+  if (examNoteErr) return { error: examNoteErr };
+
   const group = await prisma.projectGroup.findUnique({
     where: { id: groupId },
     include: {
@@ -2088,6 +2421,16 @@ export async function instructorRecordTopicDefenseAction(formData: FormData) {
     return { error: "ข้อมูลผลการสอบไม่ถูกต้อง" };
   }
 
+  for (const [val, label] of [
+    [examNote, "ข้อเสนอแนะภาพรวม"],
+    [advisorConditionDetail, "เงื่อนไขอาจารย์ที่ปรึกษา"],
+    [expertConditionDetail, "เงื่อนไขกรรมการผู้เชี่ยวชาญ"],
+    [instructorConditionDetail, "เงื่อนไขอาจารย์ประจำวิชา"],
+  ] as const) {
+    const err = validateTextLength(val, MAX_COMMENT_LENGTH, label);
+    if (err) return { error: err };
+  }
+
   const group = await prisma.projectGroup.findUnique({
     where: { id: groupId },
     include: { members: { where: { status: "ACCEPTED" } }, track: true, topicDefense: true },
@@ -2156,45 +2499,62 @@ export async function instructorRecordTopicDefenseAction(formData: FormData) {
     ? "ผ่านการสอบหัวข้อแบบมีเงื่อนไข"
     : "ไม่ผ่านการสอบหัวข้อ — เปิดสิทธิ์ให้นักศึกษาเชิญผู้เชี่ยวชาญและนัดสอบแก้ตัวใหม่";
 
-  await prisma.$transaction(async (tx) => {
-    const upsertedDefense = await tx.topicDefense.upsert({
-      where: { groupId },
-      create: {
-        groupId,
-        tk1Status: "APPROVED",
-        status,
-        examNote: examNote || defaultNote,
-        conditionNote: isConditional ? combinedConditionNote || examNote : null,
-        conditionCleared: isPassed,
-        requireAdvisorClearance: isConditional ? requireAdvisor : false,
-        advisorClearedAt: null,
-        requireExpertClearance: isConditional ? requireExpert : false,
-        expertClearedAt: null,
-        requireInstructorClearance: isConditional ? requireInstructor : false,
-        instructorClearedAt: null,
-        examinedAt: new Date(),
-      },
-      update: {
-        status,
-        examNote: examNote || defaultNote,
-        conditionNote: isConditional ? combinedConditionNote || examNote : null,
-        conditionCleared: isPassed,
-        requireAdvisorClearance: isConditional ? requireAdvisor : false,
-        advisorClearedAt: null,
-        requireExpertClearance: isConditional ? requireExpert : false,
-        expertClearedAt: null,
-        requireInstructorClearance: isConditional ? requireInstructor : false,
-        instructorClearedAt: null,
-        examinedAt: new Date(),
-        ...(isRetryNeeded
-          ? {
-              attemptNumber: { increment: 1 },
-              scheduledDate: null,
-              proposedDate: null,
-            }
-          : {}),
-      },
-    });
+  const txGrade = await prisma.$transaction(async (tx) => {
+    let upsertedDefense: { id: string; expertId: string | null };
+    if (group.topicDefense) {
+      const updated = await tx.topicDefense.updateMany({
+        where: {
+          groupId,
+          ...(isSuperAdmin(user) ? {} : { status: currentDefenseStatus }),
+        },
+        data: {
+          status,
+          examNote: examNote || defaultNote,
+          conditionNote: isConditional ? combinedConditionNote || examNote : null,
+          conditionCleared: isPassed,
+          requireAdvisorClearance: isConditional ? requireAdvisor : false,
+          advisorClearedAt: null,
+          requireExpertClearance: isConditional ? requireExpert : false,
+          expertClearedAt: null,
+          requireInstructorClearance: isConditional ? requireInstructor : false,
+          instructorClearedAt: null,
+          examinedAt: new Date(),
+          ...(isRetryNeeded
+            ? {
+                attemptNumber: { increment: 1 },
+                scheduledDate: null,
+                proposedDate: null,
+              }
+            : {}),
+        },
+      });
+      if (updated.count === 0) {
+        return { error: "สถานะการสอบมีการเปลี่ยนแปลงแล้ว กรุณารีเฟรชหน้าจอ" };
+      }
+      upsertedDefense = await tx.topicDefense.findUniqueOrThrow({
+        where: { groupId },
+        select: { id: true, expertId: true },
+      });
+    } else {
+      upsertedDefense = await tx.topicDefense.create({
+        data: {
+          groupId,
+          tk1Status: "APPROVED",
+          status,
+          examNote: examNote || defaultNote,
+          conditionNote: isConditional ? combinedConditionNote || examNote : null,
+          conditionCleared: isPassed,
+          requireAdvisorClearance: isConditional ? requireAdvisor : false,
+          advisorClearedAt: null,
+          requireExpertClearance: isConditional ? requireExpert : false,
+          expertClearedAt: null,
+          requireInstructorClearance: isConditional ? requireInstructor : false,
+          instructorClearedAt: null,
+          examinedAt: new Date(),
+        },
+        select: { id: true, expertId: true },
+      });
+    }
 
     const roleEntries: Array<{
       role: "ADVISOR" | "EXPERT" | "INSTRUCTOR";
@@ -2257,7 +2617,12 @@ export async function instructorRecordTopicDefenseAction(formData: FormData) {
           : "TOPIC_DEFENSE_REVISION",
       },
     });
+    return { success: true };
   });
+
+  if ("error" in txGrade && txGrade.error) {
+    return txGrade;
+  }
 
   const requiredLabels: string[] = [];
   if (requireAdvisor) requiredLabels.push("อาจารย์ที่ปรึกษา");
@@ -2294,7 +2659,8 @@ export async function studentSubmitDefenseConditionAction(formData: FormData) {
   if (!user) return { error: "กรุณาเข้าสู่ระบบก่อนดำเนินการ" };
 
   const groupId = (formData.get("groupId") as string)?.trim();
-  const file = formData.get("file") as File | null;
+  const fileEntry = formData.get("file");
+  const file = fileEntry instanceof File ? fileEntry : null;
   const note = (formData.get("note") as string)?.trim() || "";
   const hasConditionLink = formData.has("conditionLink");
   const parsedLink = normalizeHttpUrl(formData.get("conditionLink") as string | null);
@@ -2304,6 +2670,9 @@ export async function studentSubmitDefenseConditionAction(formData: FormData) {
   }
 
   if (!groupId) return { error: "ไม่พบข้อมูลกลุ่มโครงงาน" };
+
+  const noteErr = validateTextLength(note, MAX_COMMENT_LENGTH, "หมายเหตุการแก้ไข");
+  if (noteErr) return { error: noteErr };
 
   const group = await prisma.projectGroup.findUnique({
     where: { id: groupId },
@@ -2315,7 +2684,13 @@ export async function studentSubmitDefenseConditionAction(formData: FormData) {
   if (!isMember && !isSuperAdmin(user)) {
     return { error: "เฉพาะสมาชิกในกลุ่มเท่านั้นที่มีสิทธิ์ส่งงาน" };
   }
+  if (!canSubmitDefenseCondition(group.topicDefense.status) && !isSuperAdmin(user)) {
+    return {
+      error: "สามารถส่งหลักฐานแก้ไขตามเงื่อนไขได้เฉพาะกลุ่มที่อยู่ในสถานะผ่านแบบมีเงื่อนไขเท่านั้น",
+    };
+  }
 
+  const previousConditionFile = group.topicDefense.conditionFile;
   let conditionFile = "";
   if (file && file.size > 0) {
     const uploaded = await saveProtectedUpload({
@@ -2338,14 +2713,31 @@ export async function studentSubmitDefenseConditionAction(formData: FormData) {
     return { error: "กรุณาแนบไฟล์เอกสารฉบับแก้ไขหรือระบุลิงก์ผลงานอย่างน้อย 1 อย่าง" };
   }
 
-  await prisma.topicDefense.update({
-    where: { groupId },
+  const updatedCondition = await prisma.topicDefense.updateMany({
+    where: {
+      groupId,
+      ...(isSuperAdmin(user) ? {} : { status: "CONDITIONAL_PASSED" }),
+    },
     data: {
       conditionFile: finalConditionFile,
       conditionLink: finalConditionLink,
       examNote: note ? `หมายเหตุการแก้ไข: ${note}` : group.topicDefense.examNote,
     },
   });
+  if (updatedCondition.count === 0) {
+    if (conditionFile) {
+      await deleteProtectedFile(conditionFile);
+    }
+    return { error: "สถานะการสอบมีการเปลี่ยนแปลงแล้ว กรุณารีเฟรชหน้าจอ" };
+  }
+
+  if (
+    conditionFile &&
+    previousConditionFile &&
+    conditionFile !== previousConditionFile
+  ) {
+    await deleteProtectedFile(previousConditionFile);
+  }
 
   // Committee reviewers rely on live sidebar badge (/defense) rather than bell notifications
 
@@ -2388,7 +2780,7 @@ export async function committeeClearDefenseConditionAction(formData: FormData) {
     }
 
     const isAdvisor = group.advisorId === user.id;
-    const isExpert = def.expertId === user.id;
+    const isExpert = def.expertId === user.id && def.expertStatus === "ACCEPTED";
     const isTrackInst = isGroupInstructor(user, group) || isSuperAdmin(user);
 
     // Fallback for legacy conditional rows created before per-member flags existed

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/auth";
+import { isAuthorizedExpertFileStatus, safeDecodeFilename } from "@/lib/actionGuards";
 import { isDepartmentHeadUser, isSuperAdmin } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { supabaseAdmin, SUBMISSIONS_BUCKET, isLocalStorageDriver } from "@/lib/supabase";
@@ -20,7 +21,13 @@ export async function GET(
   }
 
   const { filename } = await params;
-  const decodedFilename = decodeURIComponent(filename);
+  const decodedFilename = safeDecodeFilename(filename);
+  if (decodedFilename === null) {
+    return new NextResponse("Bad Request: รูปแบบชื่อไฟล์ไม่ถูกต้อง", {
+      status: 400,
+      headers: { "Content-Type": "text/plain; charset=utf-8" },
+    });
+  }
 
   // Path Traversal Security Guard
   const safeFilename = path.basename(decodedFilename);
@@ -52,6 +59,7 @@ export async function GET(
   let defenseRecord: {
     id: string;
     expertId: string | null;
+    expertStatus: string;
     tk1FileName: string | null;
     group: {
       advisorId: string | null;
@@ -78,6 +86,17 @@ export async function GET(
     if (!signatureOwner || (signatureOwner.id !== user.id && !isSuperAdmin(user))) {
       return new NextResponse("Forbidden: ไม่สามารถเข้าถึงรูปลายเซ็นส่วนตัวของผู้อื่นได้", {
         status: 403,
+        headers: { "Content-Type": "text/plain; charset=utf-8" },
+      });
+    }
+  } else if (safeFilename.startsWith("avatar_")) {
+    const avatarOwner = await prisma.user.findFirst({
+      where: { avatarUrl: safePath },
+      select: { id: true },
+    });
+    if (!avatarOwner) {
+      return new NextResponse("Not Found: ไม่พบรูปโปรไฟล์นี้", {
+        status: 404,
         headers: { "Content-Type": "text/plain; charset=utf-8" },
       });
     }
@@ -119,6 +138,7 @@ export async function GET(
         select: {
           id: true,
           expertId: true,
+          expertStatus: true,
           tk1FileName: true,
           group: {
             select: {
@@ -162,7 +182,9 @@ export async function GET(
     if (ownedGroup) {
       const isStudentInGroup = ownedGroup.members.some((m) => m.userId === user.id);
       const isAdvisorOfGroup = ownedGroup.advisorId === user.id;
-      const isInvitedExpert = defenseRecord?.expertId === user.id;
+      const isInvitedExpert =
+        defenseRecord?.expertId === user.id &&
+        isAuthorizedExpertFileStatus(defenseRecord?.expertStatus);
       const isTrackInstructor = ownedGroup.track?.instructorId === user.id;
       const isHeadOrAdmin = isDepartmentHeadUser(user) || isSuperAdmin(user);
 
@@ -182,12 +204,10 @@ export async function GET(
         );
       }
     } else {
-      if (user.role !== "INSTRUCTOR" && !isSuperAdmin(user) && user.role !== "ADVISOR") {
-        return new NextResponse("Forbidden: ไม่พบสิทธิ์ในการเข้าถึงไฟล์นี้", {
-          status: 403,
-          headers: { "Content-Type": "text/plain; charset=utf-8" },
-        });
-      }
+      return new NextResponse("Not Found: ไม่พบเอกสารนี้ในระบบ", {
+        status: 404,
+        headers: { "Content-Type": "text/plain; charset=utf-8" },
+      });
     }
   }
 
@@ -258,17 +278,20 @@ export async function GET(
         decodedFilename
     );
 
+    const isAvatar = safeFilename.startsWith("avatar_");
     return new NextResponse(new Uint8Array(fileBuffer), {
       status: 200,
       headers: {
         "Content-Type": contentType,
         "Content-Disposition": `${disposition}; filename="${safeDisplayName}"; filename*=UTF-8''${safeDisplayName}`,
-        "Cache-Control": "private, no-cache, no-store, must-revalidate",
-        "Pragma": "no-cache",
-        "Expires": "0",
+        "Cache-Control": isAvatar
+          ? "private, max-age=300"
+          : "private, no-cache, no-store, must-revalidate",
+        ...(isAvatar ? {} : { Pragma: "no-cache", Expires: "0" }),
       },
     });
-  } catch {
+  } catch (err) {
+    console.error("Failed to stream protected file:", err);
     return new NextResponse("Internal Server Error: ไม่สามารถอ่านไฟล์ได้", {
       status: 500,
       headers: { "Content-Type": "text/plain; charset=utf-8" },

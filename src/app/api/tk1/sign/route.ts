@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { getSessionUser } from "@/lib/auth";
+import { validatePlacementsPayload } from "@/lib/actionGuards";
 import { isDepartmentHeadUser, isGroupInstructor, isSuperAdmin } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import {
@@ -12,6 +13,7 @@ import {
 } from "@/lib/fileStorage";
 import { PlacementItem } from "@/lib/pdf-signing";
 import { applyPlacementsToPdfBuffer } from "@/lib/pdfSignerServer";
+import { MAX_COMMENT_LENGTH, validateTextLength } from "@/lib/textLimits";
 
 const MAX_SIGNATURE_BYTES = 5 * 1024 * 1024;
 
@@ -34,13 +36,19 @@ export async function POST(request: NextRequest) {
     const comment = ((formData.get("comment") as string) || "").trim();
     const saveAsPersonalSignature = formData.get("saveSignature") === "true";
     const isPreview = formData.get("preview") === "true";
-    const signatureFile = formData.get("signature") as File | null;
+    const signatureEntry = formData.get("signature");
+    const signatureFile = signatureEntry instanceof File ? signatureEntry : null;
 
     if (
       !groupId ||
       !["ADVISOR_ACCEPT", "INSTRUCTOR_APPROVE", "DEPT_HEAD_APPROVE"].includes(stage)
     ) {
       return NextResponse.json({ error: "ข้อมูลขั้นตอนการลงนามไม่ถูกต้อง" }, { status: 400 });
+    }
+
+    const commentErr = validateTextLength(comment, MAX_COMMENT_LENGTH, "ข้อความความเห็น");
+    if (commentErr) {
+      return NextResponse.json({ error: commentErr }, { status: 400 });
     }
 
     const group = await prisma.projectGroup.findUnique({
@@ -98,22 +106,17 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // Parse placements
+    // Parse & validate placements
     let placements: PlacementItem[] = [];
     try {
       const parsed: unknown = JSON.parse(placementsRaw);
-      if (Array.isArray(parsed)) {
-        placements = parsed as PlacementItem[];
+      const checked = validatePlacementsPayload(parsed);
+      if (!checked.ok) {
+        return NextResponse.json({ error: checked.error }, { status: 400 });
       }
+      placements = checked.placements as unknown as PlacementItem[];
     } catch {
       return NextResponse.json({ error: "รูปแบบตำแหน่งลายเซ็นไม่ถูกต้อง" }, { status: 400 });
-    }
-
-    if (placements.length === 0) {
-      return NextResponse.json(
-        { error: "กรุณาวางลายเซ็นหรือเครื่องหมายอย่างน้อย 1 รายการบนเอกสาร PDF ก่อนกดยืนยัน" },
-        { status: 400 }
-      );
     }
 
     // Read the group's authoritative current TK1 PDF directly from server storage
