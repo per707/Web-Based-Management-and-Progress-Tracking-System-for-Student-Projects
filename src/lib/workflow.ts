@@ -13,7 +13,7 @@ export function getStatusBadge(status: string): { label: string; colorClass: str
   switch (status) {
     case "LOCKED":
       return {
-        label: "ล็อก (ยังไม่ปลดล็อก)",
+        label: "ยังไม่ปลดล็อก",
         colorClass: "bg-status-neutral-bg text-status-neutral-fg border-transparent",
         dotColorClass: "bg-status-neutral-dot",
       };
@@ -55,7 +55,7 @@ export function getStatusBadge(status: string): { label: string; colorClass: str
       };
     case "MISSED":
       return {
-        label: "ขาดส่ง (เลยกำหนด)",
+        label: "ขาดส่ง",
         colorClass: "bg-status-danger-bg text-status-danger-fg border-transparent",
         dotColorClass: "bg-status-danger-dot",
       };
@@ -93,7 +93,7 @@ export function evaluateTaskAvailability(params: {
   if (task.requiresTopicDefense && group.topicDefense?.status !== "PASSED") {
     return {
       isUnlocked: false,
-      reason: "ต้องผ่านการสอบนำเสนอหัวข้อ (Topic Defense) ก่อน",
+      reason: "ต้องผ่านการสอบนำเสนอหัวข้อก่อน",
       status: "LOCKED",
       ...getStatusBadge("LOCKED"),
     };
@@ -102,7 +102,10 @@ export function evaluateTaskAvailability(params: {
   // 2. Sequential prerequisite check
   if (task.isSequentialPrerequisite && task.prerequisiteTaskId) {
     const prereqSubmission = allSubmissions.find(
-      (s) => s.taskId === task.prerequisiteTaskId && s.groupId === group.id
+      (s) =>
+        s.taskId === task.prerequisiteTaskId &&
+        s.groupId === group.id &&
+        (s.weekNumber ?? 0) === 0
     );
 
     if (!prereqSubmission || prereqSubmission.status !== "APPROVED") {

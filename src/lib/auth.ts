@@ -5,6 +5,8 @@ import { prisma } from "./prisma";
 import {
   SESSION_COOKIE_NAME,
   LEGACY_COOKIE_NAME,
+  computePasswordVersion,
+  isMatchingPasswordVersion,
   verifySessionToken,
 } from "./session";
 
@@ -19,30 +21,43 @@ const USER_BASE_SELECT = {
   expertise: true,
   bio: true,
   savedSignatureUrl: true,
+  avatarUrl: true,
+  phone: true,
+  lineId: true,
   isDepartmentHead: true,
   isAdmin: true,
   programLevel: true,
   majorCode: true,
+  entryYear: true,
+  classroom: true,
+  enrolledTrackId: true,
+  emailVerifiedAt: true,
   createdAt: true,
   updatedAt: true,
 } as const;
 
-async function resolveActiveUserIdFromCookies(): Promise<string | null> {
+async function resolveActiveSessionFromCookies(): Promise<{
+  userId: string;
+  passwordVersion: string | null;
+} | null> {
   const cookieStore = await cookies();
 
   // 1. Verify cryptographically signed session token
   const sessionToken = cookieStore.get(SESSION_COOKIE_NAME)?.value;
-  let activeUserId = verifySessionToken(sessionToken);
+  const verified = verifySessionToken(sessionToken);
+  if (verified) {
+    return verified;
+  }
 
   // 2. Dev-only fallback for legacy plain-text cookie during rollout
-  if (!activeUserId && process.env.NODE_ENV !== "production") {
+  if (process.env.NODE_ENV !== "production") {
     const legacyUserId = cookieStore.get(LEGACY_COOKIE_NAME)?.value;
     if (legacyUserId) {
-      activeUserId = legacyUserId;
+      return { userId: legacyUserId, passwordVersion: null };
     }
   }
 
-  return activeUserId || null;
+  return null;
 }
 
 /**
@@ -50,15 +65,36 @@ async function resolveActiveUserIdFromCookies(): Promise<string | null> {
  * Use this in actions and API routes that only need the authenticated user's identity and role flags.
  */
 export const getSessionUser = cache(async () => {
-  const activeUserId = await resolveActiveUserIdFromCookies();
-  if (!activeUserId) {
+  const session = await resolveActiveSessionFromCookies();
+  if (!session) {
     return null;
   }
 
-  return prisma.user.findUnique({
-    where: { id: activeUserId },
-    select: USER_BASE_SELECT,
+  const row = await prisma.user.findUnique({
+    where: { id: session.userId },
+    select: {
+      ...USER_BASE_SELECT,
+      password: true,
+    },
   });
+
+  if (!row) {
+    return null;
+  }
+
+  const { password: passwordHash, ...safeUser } = row;
+
+  if (
+    session.passwordVersion !== null &&
+    !isMatchingPasswordVersion(
+      computePasswordVersion(passwordHash),
+      session.passwordVersion
+    )
+  ) {
+    return null;
+  }
+
+  return safeUser;
 });
 
 /**
@@ -72,7 +108,7 @@ export const getCurrentUser = cache(async () => {
     return null;
   }
 
-  const [groupMemberships, advisedGroups, instructedTracks] = await Promise.all([
+  const [groupMemberships, advisedGroups, instructedTracks, enrolledTrack] = await Promise.all([
     baseUser.role === "STUDENT"
       ? prisma.groupMember.findMany({
           where: { userId: baseUser.id, status: "ACCEPTED" },
@@ -169,6 +205,26 @@ export const getCurrentUser = cache(async () => {
           include: { term: true },
         })
       : Promise.resolve([]),
+    baseUser.role === "STUDENT" && baseUser.enrolledTrackId
+      ? prisma.courseTrack.findUnique({
+          where: { id: baseUser.enrolledTrackId },
+          select: {
+            id: true,
+            code: true,
+            level: true,
+            majorName: true,
+            termId: true,
+            term: {
+              select: {
+                id: true,
+                academicYear: true,
+                semester: true,
+                isActive: true,
+              },
+            },
+          },
+        })
+      : Promise.resolve(null),
   ]);
 
   return {
@@ -176,6 +232,7 @@ export const getCurrentUser = cache(async () => {
     groupMemberships,
     advisedGroups,
     instructedTracks,
+    enrolledTrack,
   };
 });
 

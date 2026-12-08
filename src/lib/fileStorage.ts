@@ -1,5 +1,6 @@
 import path from "node:path";
 import fs from "node:fs/promises";
+import { safeDecodeFilename } from "@/lib/actionGuards";
 import { supabaseAdmin, SUBMISSIONS_BUCKET, isLocalStorageDriver } from "@/lib/supabase";
 
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024; // 25 MB
@@ -99,7 +100,9 @@ export async function saveProtectedBuffer(params: {
 
 export async function readProtectedFileBuffer(filePathOrUrl?: string | null): Promise<Buffer | null> {
   if (!filePathOrUrl) return null;
-  const safeFilename = path.basename(decodeURIComponent(filePathOrUrl));
+  const decoded = safeDecodeFilename(filePathOrUrl);
+  if (!decoded) return null;
+  const safeFilename = path.basename(decoded);
   if (
     !safeFilename ||
     safeFilename.includes("..") ||
@@ -139,7 +142,9 @@ export async function readProtectedFileBuffer(filePathOrUrl?: string | null): Pr
 
 export async function deleteProtectedFile(filePathOrUrl?: string | null): Promise<void> {
   if (!filePathOrUrl) return;
-  const safeFilename = path.basename(decodeURIComponent(filePathOrUrl));
+  const decoded = safeDecodeFilename(filePathOrUrl);
+  if (!decoded) return;
+  const safeFilename = path.basename(decoded);
   if (!safeFilename || safeFilename.includes("..")) return;
 
   if (!isLocalStorageDriver()) {
@@ -173,7 +178,7 @@ export async function saveProtectedUpload(params: {
 }): Promise<{ filePath: string; fileName: string; fileSize: number; fileType: string } | { error: string }> {
   const { file, prefix, allowPptx = false, pdfOnly = false, imageOnly = false } = params;
 
-  if (!file || file.size === 0) {
+  if (!(file instanceof File) || file.size === 0) {
     return { error: "ไม่พบไฟล์ที่อัปโหลดหรือไฟล์มีขนาดเป็น 0" };
   }
 

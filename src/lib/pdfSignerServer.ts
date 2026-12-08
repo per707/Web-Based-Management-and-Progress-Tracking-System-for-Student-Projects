@@ -91,12 +91,20 @@ export async function applyPlacementsToPdfBuffer(params: {
 }): Promise<Uint8Array> {
   const { pdfBytes, signatureBytes, placements } = params;
 
-  const pdfDoc = await PDFDocument.load(pdfBytes);
+  const pdfDoc = await PDFDocument.load(pdfBytes, { ignoreEncryption: true });
   const pages = pdfDoc.getPages();
+  if (pages.length === 0) {
+    throw new Error("เอกสาร PDF ไม่มีหน้ากระดาษที่สามารถลงนามได้");
+  }
 
   const embeddedSignature = signatureBytes ? await pdfDoc.embedPng(signatureBytes) : null;
 
-  const needsText = placements.some((p) => p.kind === "TEXT" && p.text?.trim());
+  const safePlacements = placements.filter(
+    (p): p is PlacementItem => Boolean(p) && typeof p === "object" && !Array.isArray(p)
+  );
+  const needsText = safePlacements.some(
+    (p) => p.kind === "TEXT" && typeof p.text === "string" && p.text.trim().length > 0
+  );
   let thaiFont: PDFFont | null = null;
   if (needsText) {
     const fontBytes = await getThaiFontBytes();
@@ -107,7 +115,7 @@ export async function applyPlacementsToPdfBuffer(params: {
     thaiFont = await pdfDoc.embedFont(fontBytes, { subset: false });
   }
 
-  for (const item of placements) {
+  for (const item of safePlacements) {
     if (!Number.isInteger(item.pageIndex) || item.pageIndex < 0 || item.pageIndex >= pages.length) {
       continue;
     }
@@ -175,8 +183,8 @@ export async function applyPlacementsToPdfBuffer(params: {
 
       page.drawLine({ start: tl, end: br, thickness, color });
       page.drawLine({ start: tr, end: bl, thickness, color });
-    } else if (item.kind === "TEXT" && thaiFont && item.text?.trim()) {
-      const rawText = item.text.trim();
+    } else if (item.kind === "TEXT" && thaiFont && typeof item.text === "string" && item.text.trim()) {
+      const rawText = item.text.trim().slice(0, 1000);
       const isTallBox = rect.height >= 26 || rawText.includes("\n");
 
       if (!isTallBox) {

@@ -8,7 +8,7 @@ export const MAJOR_LABELS: Record<string, string> = {
   PVS_PROG: "โปรแกรมเมอร์",
   PVS_NET: "เครือข่าย",
   PVS_GAME: "เกมและแอนิเมชัน",
-  PVS_TECH: "เทคโนโลยีคอมพิวเตอร์",
+  PVS_TECH: "เทคโนโลยีสารสนเทศ",
 };
 
 export function getProgramLevelLabel(level?: string | null): string {

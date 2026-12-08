@@ -7,7 +7,7 @@ export const LEGACY_COOKIE_NAME = "session_user_id";
 // Minimum 32-byte secret for cryptographic HMAC-SHA256 operations
 const DEV_FALLBACK_SECRET = "spm-default-development-secret-key-32-chars-long";
 
-function getAuthSecret(): string {
+export function getAuthSecret(): string {
   const secret = process.env.AUTH_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (secret) return secret;
   if (process.env.NODE_ENV === "production") {
@@ -53,40 +53,70 @@ export async function verifyPassword(
 }
 
 /**
- * Creates a cryptographically signed session token.
- * Token structure: `${userId}.${expiresAt}.${signature}`
+ * Computes a deterministic, non-reversible password version tag from a stored password hash.
+ * Changing the password changes this version tag and immediately invalidates all prior session tokens.
+ */
+export function computePasswordVersion(passwordHash: string): string {
+  return crypto
+    .createHmac("sha256", getAuthSecret())
+    .update(`pwv:${passwordHash}`)
+    .digest("hex")
+    .slice(0, 16);
+}
+
+/**
+ * Constant-time comparison between two password version tags.
+ */
+export function isMatchingPasswordVersion(
+  expectedVersion: string,
+  candidateVersion: string
+): boolean {
+  if (!expectedVersion || !candidateVersion) {
+    return false;
+  }
+  const bufA = Buffer.from(expectedVersion, "utf8");
+  const bufB = Buffer.from(candidateVersion, "utf8");
+  return bufA.length === bufB.length && crypto.timingSafeEqual(bufA, bufB);
+}
+
+/**
+ * Creates a cryptographically signed session token bound to the current password version.
+ * Token structure: `${userId}.${expiresAt}.${passwordVersion}.${signature}`
  */
 export function createSessionToken(
   userId: string,
+  passwordVersion: string,
   maxAgeMs = 7 * 24 * 60 * 60 * 1000 // 7 days
 ): string {
   const expiresAt = Date.now() + maxAgeMs;
-  const payload = `${userId}:${expiresAt}`;
+  const payload = `${userId}:${expiresAt}:${passwordVersion}`;
   const signature = crypto
     .createHmac("sha256", getAuthSecret())
     .update(payload)
     .digest("hex");
 
-  return `${userId}.${expiresAt}.${signature}`;
+  return `${userId}.${expiresAt}.${passwordVersion}.${signature}`;
 }
 
 /**
  * Verifies a signed session token.
  * Validates timestamp expiration and HMAC signature using timing-safe comparison.
- * Returns the authenticated `userId` if valid, or `null` if expired or tampered with.
+ * Returns `{ userId, passwordVersion }` if valid, or `null` if expired or tampered with.
  */
-export function verifySessionToken(token?: string | null): string | null {
+export function verifySessionToken(
+  token?: string | null
+): { userId: string; passwordVersion: string } | null {
   if (!token || typeof token !== "string") {
     return null;
   }
 
   const parts = token.split(".");
-  if (parts.length !== 3) {
+  if (parts.length !== 4) {
     return null;
   }
 
-  const [userId, expiresAtStr, signature] = parts;
-  if (!userId || !expiresAtStr || !signature) {
+  const [userId, expiresAtStr, passwordVersion, signature] = parts;
+  if (!userId || !expiresAtStr || !passwordVersion || !signature) {
     return null;
   }
 
@@ -95,7 +125,7 @@ export function verifySessionToken(token?: string | null): string | null {
     return null; // Expired
   }
 
-  const payload = `${userId}:${expiresAtStr}`;
+  const payload = `${userId}:${expiresAtStr}:${passwordVersion}`;
   const expectedSignature = crypto
     .createHmac("sha256", getAuthSecret())
     .update(payload)
@@ -114,7 +144,7 @@ export function verifySessionToken(token?: string | null): string | null {
       return null;
     }
 
-    return userId;
+    return { userId, passwordVersion };
   } catch {
     return null;
   }
