@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { PDFDocumentProxy } from "pdfjs-dist";
+import { MAX_COMMENT_LENGTH } from "@/lib/textLimits";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -287,10 +288,20 @@ export function PdfSignerModal({
   };
 
   const handleDeleteSavedSignature = async () => {
-    await fetch("/api/signatures", { method: "DELETE" });
-    setSavedSignatureUrl(null);
-    setSignatureDataUrl(null);
-    setSignatureBlob(null);
+    setErrorMsg(null);
+    try {
+      const res = await fetch("/api/signatures", { method: "DELETE" });
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        setErrorMsg(data?.error || "ไม่สามารถลบลายเซ็นที่บันทึกไว้ได้");
+        return;
+      }
+      setSavedSignatureUrl(null);
+      setSignatureDataUrl(null);
+      setSignatureBlob(null);
+    } catch {
+      setErrorMsg("เกิดข้อผิดพลาดในการเชื่อมต่อเซิร์ฟเวอร์ขณะลบลายเซ็น");
+    }
   };
 
   const buildSignFormData = (preview: boolean) => {
@@ -734,6 +745,7 @@ export function PdfSignerModal({
               <div className="flex gap-1.5">
                 <input
                   type="text"
+                  maxLength={MAX_COMMENT_LENGTH}
                   value={customTextInput}
                   onChange={(e) => setCustomTextInput(e.target.value)}
                   placeholder="ความเห็น / ข้อความเพิ่มเติม..."
@@ -764,6 +776,7 @@ export function PdfSignerModal({
                 </label>
                 <textarea
                   rows={2}
+                  maxLength={MAX_COMMENT_LENGTH}
                   value={selectedPlacement.text || ""}
                   onChange={(e) =>
                     setPlacements((prev) =>

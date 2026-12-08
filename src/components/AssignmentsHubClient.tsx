@@ -13,6 +13,11 @@ import {
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { getProgramLevelLabel } from "@/lib/permissions";
 import {
+  MAX_DESCRIPTION_LENGTH,
+  MAX_SLOT_LABEL_LENGTH,
+  MAX_TITLE_LENGTH,
+} from "@/lib/textLimits";
+import {
   Plus,
   FileText,
   Image as ImageIcon,
@@ -163,6 +168,7 @@ export function AssignmentsHubClient({
     { label: "เอกสารประกอบการสอบ", inputType: "PDF", isRequired: true },
   ]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; title: string } | null>(null);
 
   const canManage = userRole === "INSTRUCTOR" || isAdmin;
@@ -258,8 +264,13 @@ export function AssignmentsHubClient({
     if (!deleteTarget) return;
     const id = deleteTarget.id;
     setDeleteTarget(null);
+    setActionError(null);
     startTransition(async () => {
-      await deleteCourseAssignmentAction(id);
+      const res = await deleteCourseAssignmentAction(id);
+      if (res?.error) {
+        setActionError(res.error);
+        return;
+      }
       router.refresh();
     });
   };
@@ -337,6 +348,11 @@ export function AssignmentsHubClient({
       </div>
 
       {/* Track selector for Instructor/Admin with multiple tracks */}
+      {actionError && (
+        <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-medium">
+          {actionError}
+        </div>
+      )}
       {canManage && tracks.length > 1 && (
         <div className="flex flex-wrap gap-1.5 bg-surface p-1.5 rounded-2xl border border-hairline w-fit">
           {tracks.map((t) => {
@@ -375,6 +391,10 @@ export function AssignmentsHubClient({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {assignments.map((a) => {
             const studentBadge = getStudentStatusBadge(a.mySubmission?.status);
+            const isOverdue =
+              Boolean(a.dueDate) &&
+              new Date(a.dueDate!).getTime() < Date.now() &&
+              !a.mySubmission;
             return (
               <div
                 key={a.id}
@@ -383,14 +403,21 @@ export function AssignmentsHubClient({
                 <div className="space-y-3">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0 flex-1">
-                      <h3 className="text-base font-bold text-ink leading-snug">
+                      <h3 className="text-base font-bold text-ink leading-snug break-words">
                         {a.title}
                       </h3>
                       {a.dueDate && (
-                        <p className="text-[11px] text-ink-muted flex items-center gap-1 mt-1">
-                          <Calendar className="w-3.5 h-3.5 shrink-0" />
-                          <span>กำหนดส่ง: {THAI_DATE_TIME_FMT.format(new Date(a.dueDate))} น.</span>
-                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                          <p className="text-[11px] text-ink-muted flex items-center gap-1">
+                            <Calendar className="w-3.5 h-3.5 shrink-0" />
+                            <span>กำหนดส่ง: {THAI_DATE_TIME_FMT.format(new Date(a.dueDate))} น.</span>
+                          </p>
+                          {userRole === "STUDENT" && isOverdue && (
+                            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-status-danger-bg text-status-danger-fg">
+                              เลยกำหนดส่ง
+                            </span>
+                          )}
+                        </div>
                       )}
                     </div>
 
@@ -423,7 +450,7 @@ export function AssignmentsHubClient({
                   </div>
 
                   {a.description && (
-                    <p className="text-xs text-ink-secondary line-clamp-2 leading-relaxed">
+                    <p className="text-xs text-ink-secondary line-clamp-2 break-words [overflow-wrap:anywhere] leading-relaxed">
                       {a.description}
                     </p>
                   )}
@@ -451,7 +478,9 @@ export function AssignmentsHubClient({
                     a.mySubmission.reviewComment && (
                       <div className="p-3 rounded-2xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-start gap-2">
                         <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
-                        <span className="line-clamp-2">{a.mySubmission.reviewComment}</span>
+                        <span className="line-clamp-2 break-words [overflow-wrap:anywhere]">
+                          {a.mySubmission.reviewComment}
+                        </span>
                       </div>
                     )}
 
@@ -570,10 +599,16 @@ export function AssignmentsHubClient({
               )}
 
               <div>
-                <label className="block font-semibold text-ink mb-1">ชื่อหัวข้อสอบย่อย *</label>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="block font-semibold text-ink">ชื่อหัวข้อสอบย่อย *</label>
+                  <span className="text-[11px] text-ink-muted tabular-nums">
+                    {title.length}/{MAX_TITLE_LENGTH}
+                  </span>
+                </div>
                 <input
                   type="text"
                   required
+                  maxLength={MAX_TITLE_LENGTH}
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   placeholder="เช่น สอบความก้าวหน้า 50% ของตัวเกม"
@@ -582,9 +617,15 @@ export function AssignmentsHubClient({
               </div>
 
               <div>
-                <label className="block font-semibold text-ink mb-1">คำอธิบายเพิ่มเติม</label>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="block font-semibold text-ink">คำอธิบายเพิ่มเติม</label>
+                  <span className="text-[11px] text-ink-muted tabular-nums">
+                    {description.length}/{MAX_DESCRIPTION_LENGTH.toLocaleString("th-TH")}
+                  </span>
+                </div>
                 <textarea
                   rows={2}
+                  maxLength={MAX_DESCRIPTION_LENGTH}
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                   placeholder="ระบุรายละเอียดสิ่งที่ต้องการให้นักศึกษาเตรียมส่ง..."
@@ -628,6 +669,7 @@ export function AssignmentsHubClient({
                         <input
                           type="text"
                           required
+                          maxLength={MAX_SLOT_LABEL_LENGTH}
                           value={slot.label}
                           onChange={(e) => updateSlotRow(idx, { label: e.target.value })}
                           placeholder={`ชื่อช่องที่ ${idx + 1} เช่น เอกสาร / ตัวเกม`}

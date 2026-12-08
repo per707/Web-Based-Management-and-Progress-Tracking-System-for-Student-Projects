@@ -81,14 +81,15 @@ export default async function AdminStudentsPage({
           >
             <div>
               <label htmlFor="std-code" className="block font-bold text-slate-700 mb-1">
-                รหัสนักศึกษา (ใช้เป็น Username) *
+                รหัสนักศึกษา 11 หลัก (ใช้เป็น Username) *
               </label>
               <input
                 id="std-code"
                 type="text"
                 name="studentCode"
                 required
-                placeholder="เช่น 683010005"
+                maxLength={11}
+                placeholder="กรอกรหัสนักศึกษาตัวเลข 11 หลัก"
                 className="w-full p-2.5 rounded-xl border border-slate-200"
               />
             </div>
@@ -223,21 +224,24 @@ export default async function AdminStudentsPage({
                         )}
                       </td>
                       <td className="p-3 text-right">
-                        <form
-                          action={async () => {
-                            "use server";
-                            await deleteUserAction(std.id);
-                          }}
+                        <ServerActionForm
+                          action={deleteUserAction}
+                          confirmTitle="ยืนยันการลบนักศึกษา"
+                          confirmMessage={`ต้องการลบบัญชีนักศึกษา "${std.name}" (${std.studentCode || std.username}) ใช่หรือไม่?`}
+                          confirmVariant="danger"
+                          successMessage="ลบข้อมูลนักศึกษาเรียบร้อยแล้ว"
                           className="inline"
                         >
+                          <input type="hidden" name="userId" value={std.id} />
                           <button
                             type="submit"
                             title="ลบนักศึกษา"
+                            aria-label={`ลบนักศึกษา ${std.name}`}
                             className="p-1.5 text-slate-400 hover:text-rose-600 rounded hover:bg-rose-50"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
-                        </form>
+                        </ServerActionForm>
                       </td>
                     </tr>
                   );

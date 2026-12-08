@@ -1,5 +1,5 @@
 import { getCurrentUser } from "@/lib/auth";
-import { getActiveTermWithTracks } from "@/lib/academic";
+import { resolveTrackForStudent } from "@/lib/academic";
 import { getCachedTaskCategories } from "@/lib/masterData";
 import { getProgramLevelLabel, getMajorLabel } from "@/lib/permissions";
 import { getTopicDefensePassedAt } from "@/lib/tk2Deadline";
@@ -49,17 +49,14 @@ export default async function Tk2Page() {
     : "";
 
   if (!targetTrackId) {
-    const activeTerm = await getActiveTermWithTracks();
-    const matchedTrack =
-      activeTerm?.tracks.find(
-        (t) =>
-          (user.majorCode && t.code === user.majorCode) ||
-          (user.programLevel && t.level === user.programLevel)
-      ) || activeTerm?.tracks[0];
-    if (matchedTrack) {
-      targetTrackId = matchedTrack.id;
-      totalWeeks = matchedTrack.totalWeeks;
-      trackLabel = `${getProgramLevelLabel(matchedTrack.level)} • ${matchedTrack.majorName}`;
+    const resolved = await resolveTrackForStudent({
+      programLevel: user.programLevel,
+      majorCode: user.majorCode,
+    });
+    if (resolved.track) {
+      targetTrackId = resolved.track.id;
+      totalWeeks = resolved.track.totalWeeks;
+      trackLabel = `${getProgramLevelLabel(resolved.track.level)} • ${resolved.track.majorName}`;
     }
   }
 

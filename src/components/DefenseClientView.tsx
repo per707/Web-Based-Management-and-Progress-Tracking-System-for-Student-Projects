@@ -20,9 +20,11 @@ import {
   toggleTrackDefenseOpenAction,
 } from "@/actions/groupAndDefenseActions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { ExpandableText } from "@/components/ExpandableText";
 import { Time24Picker } from "@/components/Time24Picker";
 import { PdfSignerModal, Tk1SignStage } from "@/components/pdf-signer/PdfSignerModal";
 import { getProgramLevelLabel } from "@/lib/permissions";
+import { MAX_COMMENT_LENGTH } from "@/lib/textLimits";
 import {
   CalendarCheck,
   Calendar,
@@ -2139,18 +2141,29 @@ export function DefenseClientView({
 
                             {/* Notes & All Document Links */}
                             {(def?.tk1Note || def?.expertInviteDetails) && (
-                              <div className="text-[11px] text-slate-600 bg-slate-50/70 px-3 py-2 rounded-xl border border-slate-100 space-y-1">
+                              <div className="text-[11px] text-slate-600 bg-slate-50/70 px-3 py-2 rounded-xl border border-slate-100 space-y-1.5">
                                 {def?.tk1Note && (
-                                  <p>
-                                    <strong className="text-slate-700">สาระสำคัญ ทค.1:</strong>{" "}
-                                    {def.tk1Note}
-                                  </p>
+                                  <div className="space-y-0.5">
+                                    <strong className="text-slate-700 block">สาระสำคัญ ทค.1:</strong>
+                                    <ExpandableText
+                                      text={def.tk1Note}
+                                      modalTitle="สาระสำคัญ ทค.1"
+                                      maxLines={2}
+                                      className="text-[11px] text-slate-600"
+                                    />
+                                  </div>
                                 )}
                                 {def?.expertInviteDetails && (
-                                  <p className="text-purple-900">
-                                    <strong>ข้อความเชิญผู้เชี่ยวชาญ:</strong> &quot;
-                                    {def.expertInviteDetails}&quot;
-                                  </p>
+                                  <div className="space-y-0.5 text-purple-900">
+                                    <strong className="block">ข้อความเชิญผู้เชี่ยวชาญ:</strong>
+                                    <ExpandableText
+                                      text={def.expertInviteDetails}
+                                      modalTitle="ข้อความเชิญผู้เชี่ยวชาญ"
+                                      maxLines={2}
+                                      quote
+                                      className="text-[11px] text-purple-900"
+                                    />
+                                  </div>
                                 )}
                               </div>
                             )}
@@ -2734,11 +2747,18 @@ export function DefenseClientView({
                             : "อาจารย์ประจำวิชา"}
                           :
                         </strong>
-                        <p className="pl-5 text-rose-800 whitespace-pre-wrap">
-                          {defense?.tk1DeptHeadComment ||
-                            defense?.tk1InstructorComment ||
-                            "โปรดปรับปรุงเอกสารและยื่นใหม่อีกครั้ง"}
-                        </p>
+                        <div className="pl-5">
+                          <ExpandableText
+                            text={
+                              defense?.tk1DeptHeadComment ||
+                              defense?.tk1InstructorComment ||
+                              "โปรดปรับปรุงเอกสารและยื่นใหม่อีกครั้ง"
+                            }
+                            modalTitle="ความเห็นประกอบการส่งกลับแก้ไข ทค.1"
+                            maxLines={3}
+                            className="text-xs text-rose-800"
+                          />
+                        </div>
                       </div>
                     )}
 
@@ -2749,13 +2769,18 @@ export function DefenseClientView({
 
                         return (
                           <div className="pt-4 border-t border-hairline flex flex-wrap items-center justify-between gap-3 text-xs">
-                            <div className="space-y-0.5 min-w-0">
+                            <div className="space-y-0.5 min-w-0 flex-1">
                               <span className="font-semibold text-ink block">
                                 สาระสำคัญที่ยื่นใน ทค.1:
                               </span>
-                              <p className="text-ink-secondary">
-                                {defense?.tk1Note || "ยื่นขออนุมัติหัวข้อโครงงานตามแบบ ทค.1"}
-                              </p>
+                              <ExpandableText
+                                text={
+                                  defense?.tk1Note || "ยื่นขออนุมัติหัวข้อโครงงานตามแบบ ทค.1"
+                                }
+                                modalTitle="สาระสำคัญที่ยื่นใน ทค.1"
+                                maxLines={2}
+                                className="text-xs text-ink-secondary"
+                              />
                             </div>
                             <div className="flex flex-wrap items-center gap-2">
                               {defense?.tk1FileUrl ? (
@@ -2978,10 +3003,16 @@ export function DefenseClientView({
                           </div>
 
                           <div className="flex flex-col">
-                            <label className="block font-semibold text-ink-secondary mb-1.5">
-                              สรุปขอบเขตโครงงาน / คำชี้แจงประกอบ (ไม่บังคับ)
-                            </label>
+                            <div className="flex items-center justify-between gap-2 mb-1.5">
+                              <label className="font-semibold text-ink-secondary">
+                                สรุปขอบเขตโครงงาน / คำชี้แจงประกอบ (ไม่บังคับ)
+                              </label>
+                              <span className="text-[11px] text-ink-muted tabular-nums">
+                                {tk1NoteInput.length}/{MAX_COMMENT_LENGTH}
+                              </span>
+                            </div>
                             <textarea
+                              maxLength={MAX_COMMENT_LENGTH}
                               value={tk1NoteInput}
                               onChange={(e) => setTk1NoteInput(e.target.value)}
                               placeholder="เช่น ขออนุมัติหัวข้อโครงงานตามไฟล์แนบ"
@@ -4541,11 +4572,17 @@ export function DefenseClientView({
                     </div>
 
                     <div>
-                      <label className="block font-semibold text-ink mb-1.5">
-                        ข้อความเชิญ / ช่วงเวลาที่สะดวกสอบ (ไม่บังคับ)
-                      </label>
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                        <label className="font-semibold text-ink">
+                          ข้อความเชิญ / ช่วงเวลาที่สะดวกสอบ (ไม่บังคับ)
+                        </label>
+                        <span className="text-[11px] text-ink-muted tabular-nums">
+                          {expertInviteDetails.length}/{MAX_COMMENT_LENGTH}
+                        </span>
+                      </div>
                       <textarea
                         rows={3}
+                        maxLength={MAX_COMMENT_LENGTH}
                         value={expertInviteDetails}
                         onChange={(e) => setExpertInviteDetails(e.target.value)}
                         placeholder="เช่น ขอเรียนเชิญร่วมเป็นกรรมการสอบหัวข้อโครงงานครับ สะดวกช่วงบ่ายวันพุธ"
@@ -4980,15 +5017,21 @@ export function DefenseClientView({
 
             {/* Body */}
             <div className="p-5 sm:p-6 space-y-2">
-              <label
-                htmlFor="student-postpone-reason"
-                className="block text-xs font-semibold text-ink"
-              >
-                เหตุผลในการขอเลื่อนวันสอบ (ไม่บังคับ)
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="student-postpone-reason"
+                  className="text-xs font-semibold text-ink"
+                >
+                  เหตุผลในการขอเลื่อนวันสอบ (ไม่บังคับ)
+                </label>
+                <span className="text-[11px] text-ink-muted tabular-nums">
+                  {studentPostponeReason.length}/{MAX_COMMENT_LENGTH}
+                </span>
+              </div>
               <textarea
                 id="student-postpone-reason"
                 rows={3}
+                maxLength={MAX_COMMENT_LENGTH}
                 value={studentPostponeReason}
                 onChange={(e) => setStudentPostponeReason(e.target.value)}
                 placeholder="เช่น ติดภารกิจฝึกงานหรือขอปรับช่วงเวลาสอบใหม่..."

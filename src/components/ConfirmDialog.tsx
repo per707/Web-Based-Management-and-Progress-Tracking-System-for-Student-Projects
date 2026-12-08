@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { createPortal } from "react-dom";
 import { AlertTriangle, CheckCircle2, ShieldAlert, X } from "lucide-react";
 
 export interface ConfirmDialogProps {
@@ -37,7 +38,7 @@ export function ConfirmDialog({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, loading, onCancel]);
 
-  if (!open) return null;
+  if (!open || typeof document === "undefined") return null;
 
   const iconConfig =
     variant === "danger"
@@ -60,7 +61,7 @@ export function ConfirmDialog({
 
   const { Icon, wrapCls, btnCls } = iconConfig;
 
-  return (
+  return createPortal(
     <div
       role="dialog"
       aria-modal="true"
@@ -123,6 +124,7 @@ export function ConfirmDialog({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

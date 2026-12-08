@@ -14,6 +14,8 @@ import {
   disbandProjectGroupAction,
 } from "@/actions/groupAndDefenseActions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { ENGLISH_TITLE_HTML_PATTERN } from "@/lib/actionGuards";
+import { MAX_COMMENT_LENGTH, MAX_TITLE_LENGTH } from "@/lib/textLimits";
 import {
   Users,
   UserPlus,
@@ -560,6 +562,7 @@ export function GroupClientView({
                   id="create-title-th"
                   type="text"
                   name="titleTh"
+                  maxLength={MAX_TITLE_LENGTH}
                   required
                   placeholder="เช่น ระบบบริหารจัดการและติดตามโครงงานนักศึกษา"
                   className="w-full min-h-[42px] px-3.5 py-2.5 rounded-xl bg-canvas/70 focus:bg-surface border border-hairline text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:ring-2 focus:ring-primary/25 focus:border-primary transition"
@@ -577,8 +580,9 @@ export function GroupClientView({
                   id="create-title-en"
                   type="text"
                   name="titleEn"
+                  maxLength={MAX_TITLE_LENGTH}
                   required
-                  pattern="^(?=.*[A-Za-z])[A-Za-z0-9\s.,:;'&quot;+()\-_/&amp;@#%?!]+$"
+                  pattern={ENGLISH_TITLE_HTML_PATTERN}
                   title="กรุณากรอกเฉพาะตัวอักษรภาษาอังกฤษ ตัวเลข และเครื่องหมายวรรคตอนทั่วไปเท่านั้น (ห้ามใช้ภาษาไทยหรือภาษาอื่น)"
                   placeholder="เช่น Student Project Management System"
                   className="w-full min-h-[42px] px-3.5 py-2.5 rounded-xl bg-canvas/70 focus:bg-surface border border-hairline text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:ring-2 focus:ring-primary/25 focus:border-primary transition"
@@ -773,6 +777,7 @@ export function GroupClientView({
                   <input
                     type="text"
                     name="titleTh"
+                    maxLength={MAX_TITLE_LENGTH}
                     defaultValue={group.titleTh}
                     required
                     className="w-full min-h-[42px] text-sm px-3.5 py-2 rounded-xl border border-hairline bg-surface text-ink focus:outline-none focus:ring-2 focus:ring-primary/25 focus:border-primary"
@@ -785,9 +790,10 @@ export function GroupClientView({
                   <input
                     type="text"
                     name="titleEn"
+                    maxLength={MAX_TITLE_LENGTH}
                     defaultValue={group.titleEn || ""}
                     required
-                    pattern="^(?=.*[A-Za-z])[A-Za-z0-9\s.,:;'&quot;+()\-_/&amp;@#%?!]+$"
+                    pattern={ENGLISH_TITLE_HTML_PATTERN}
                     title="กรุณากรอกเฉพาะตัวอักษรภาษาอังกฤษ ตัวเลข และเครื่องหมายวรรคตอนทั่วไปเท่านั้น (ห้ามใช้ภาษาไทยหรือภาษาอื่น)"
                     className="w-full min-h-[42px] text-sm px-3.5 py-2 rounded-xl border border-hairline bg-surface text-ink focus:outline-none focus:ring-2 focus:ring-primary/25 focus:border-primary"
                   />
@@ -990,9 +996,11 @@ export function GroupClientView({
                         <input
                           id="invite-student-code"
                           type="text"
+                          inputMode="numeric"
+                          maxLength={11}
                           value={inviteCode}
-                          onChange={(e) => setInviteCode(e.target.value)}
-                          placeholder="กรอกรหัสนักศึกษา เช่น 683020002"
+                          onChange={(e) => setInviteCode(e.target.value.replace(/\D/g, "").slice(0, 11))}
+                          placeholder="กรอกรหัสนักศึกษา 11 หลัก เช่น 68319081002"
                           className="w-full min-h-[42px] text-sm pl-10 pr-3.5 py-2 rounded-xl bg-canvas/70 focus:bg-surface border border-hairline text-ink placeholder:text-ink-muted focus:outline-none focus:ring-2 focus:ring-primary/25 focus:border-primary transition"
                         />
                       </div>
@@ -1459,11 +1467,17 @@ export function GroupClientView({
                     </div>
 
                     <div>
-                      <label className="block font-semibold text-ink mb-1.5">
-                        สรุปแนวคิด / ข้อความถึงอาจารย์ที่ปรึกษา (ไม่บังคับ)
-                      </label>
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                        <label className="font-semibold text-ink">
+                          สรุปแนวคิด / ข้อความถึงอาจารย์ที่ปรึกษา (ไม่บังคับ)
+                        </label>
+                        <span className="text-[11px] text-ink-muted tabular-nums">
+                          {requestTk1Note.length}/{MAX_COMMENT_LENGTH}
+                        </span>
+                      </div>
                       <textarea
                         rows={3}
+                        maxLength={MAX_COMMENT_LENGTH}
                         value={requestTk1Note}
                         onChange={(e) => setRequestTk1Note(e.target.value)}
                         placeholder="เช่น ขออนุญาตยื่นแบบ ทค.1 โครงงานพัฒนาเว็บแอปพลิเคชัน..."

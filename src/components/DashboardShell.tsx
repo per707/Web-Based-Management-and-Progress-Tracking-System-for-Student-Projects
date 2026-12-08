@@ -26,6 +26,16 @@ interface DashboardShellProps {
     instructorDefensePending?: number;
     deptHeadPending?: number;
     assignmentsPending?: number;
+    chaptersSummary?: {
+      approved: number;
+      total: number;
+      needsRevision: number;
+    };
+    tk2Summary?: {
+      approved: number;
+      total: number;
+      needsRevision: number;
+    };
   };
   children: React.ReactNode;
 }

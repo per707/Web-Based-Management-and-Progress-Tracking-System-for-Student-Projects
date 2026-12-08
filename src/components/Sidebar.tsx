@@ -53,6 +53,16 @@ interface SidebarProps {
     instructorDefensePending?: number;
     deptHeadPending?: number;
     assignmentsPending?: number;
+    chaptersSummary?: {
+      approved: number;
+      total: number;
+      needsRevision: number;
+    };
+    tk2Summary?: {
+      approved: number;
+      total: number;
+      needsRevision: number;
+    };
   };
   mobileOpen?: boolean;
   mobileDrawerVisible?: boolean;
@@ -87,7 +97,6 @@ export function Sidebar({
   const isDefensePassed = group?.topicDefense?.status === "PASSED";
 
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({
-    CHAPTERS: pathname.startsWith("/chapters"),
     APPENDIX: pathname.startsWith("/appendix"),
     LOCKED_PREVIEW: false,
   });
@@ -95,7 +104,6 @@ export function Sidebar({
   useEffect(() => {
     setOpenSections((prev) => ({
       ...prev,
-      CHAPTERS: pathname.startsWith("/chapters") ? true : prev.CHAPTERS,
       APPENDIX: pathname.startsWith("/appendix") ? true : prev.APPENDIX,
     }));
   }, [pathname]);
@@ -229,7 +237,6 @@ export function Sidebar({
     }
   };
 
-  const chaptersCategory = taskCategories.find((c) => c.code === "CHAPTERS");
   const appendixCategory = taskCategories.find((c) => c.code === "APPENDIX");
 
   const renderNavLink = (
@@ -290,6 +297,32 @@ export function Sidebar({
         {count}
       </span>
     ) : null;
+
+  const renderProgressBadge = (summary?: {
+    approved: number;
+    total: number;
+    needsRevision: number;
+  }) => {
+    if (!summary || summary.total <= 0) return null;
+    if (summary.needsRevision > 0) {
+      return renderStatusDot("bg-rose-500", "มีรายการส่งกลับแก้ไข");
+    }
+    if (summary.approved >= summary.total) {
+      return (
+        <span title="ผ่านครบทั้งหมดแล้ว" className="flex items-center">
+          <CheckCircle2
+            className="w-3.5 h-3.5 text-status-success-fg shrink-0"
+            strokeWidth={2}
+          />
+        </span>
+      );
+    }
+    return (
+      <span className="px-1.5 py-0.5 rounded-full bg-surface border border-hairline text-[10px] font-semibold text-ink-secondary tabular-nums shrink-0">
+        {summary.approved}/{summary.total}
+      </span>
+    );
+  };
 
   const renderDefenseDot = () => {
     const def = group?.topicDefense;
@@ -443,75 +476,14 @@ export function Sidebar({
                       </div>
                     )}
 
-                    {/* Chapters 1-5 */}
-                    {!compactRail ? (
-                      <div>
-                        <button
-                          type="button"
-                          onClick={() => toggleSection("CHAPTERS")}
-                          className={`w-full flex items-center justify-between px-3.5 ${isMobile ? "min-h-[44px]" : "min-h-[40px]"
-                            } text-[13px] font-medium rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${pathname.startsWith("/chapters")
-                              ? "text-ink font-semibold bg-surface-tonal/70"
-                              : "text-ink-secondary hover:text-ink hover:bg-surface-tonal"
-                            }`}
-                        >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <BookOpen
-                              className={`w-[18px] h-[18px] shrink-0 ${pathname.startsWith("/chapters") ? "text-primary" : "text-ink-muted"
-                                }`}
-                              strokeWidth={1.75}
-                            />
-                            <span className="truncate">เล่มรายงาน (บทที่ 1–5)</span>
-                          </div>
-                          {openSections["CHAPTERS"] ? (
-                            <ChevronDown className="w-4 h-4 text-ink-muted shrink-0" />
-                          ) : (
-                            <ChevronRight className="w-4 h-4 text-ink-muted shrink-0" />
-                          )}
-                        </button>
-
-                        {openSections["CHAPTERS"] && (
-                          <div className="mt-1 ml-5 pl-3 border-l border-hairline space-y-0.5">
-                            {chaptersCategory?.tasks?.map((task: any) => {
-                              const isActive = pathname === `/chapters/${task.code}`;
-                              const info = taskStatuses[task.code];
-                              return (
-                                <Link
-                                  key={task.id}
-                                  href={`/chapters/${task.code}`}
-                                  prefetch={LINK_PREFETCH}
-                                  onClick={() =>
-                                    isMobile && handleMobileNavigate(`/chapters/${task.code}`)
-                                  }
-                                  className={`flex items-center justify-between px-3 ${isMobile ? "min-h-[40px]" : "min-h-[34px]"
-                                    } rounded-full text-xs transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${isActive
-                                      ? "bg-surface text-primary font-semibold shadow-sm ring-1 ring-hairline"
-                                      : "text-ink-secondary hover:text-ink hover:bg-surface-tonal"
-                                    } ${!info?.isUnlocked ? "opacity-65" : ""}`}
-                                >
-                                  <span className="truncate pr-2">{task.title.split(":")[0]}</span>
-                                  <div className="shrink-0 flex items-center">
-                                    {renderStatusIndicator(task.code)}
-                                  </div>
-                                </Link>
-                              );
-                            })}
-                          </div>
-                        )}
-                      </div>
-                    ) : (
-                      <Link
-                        href="/chapters/CH1"
-                        prefetch={LINK_PREFETCH}
-                        aria-label="เล่มรายงาน (บทที่ 1–5)"
-                        {...getTooltipHandlers("เล่มรายงาน (บทที่ 1–5)", true)}
-                        className={`w-11 h-11 mx-auto flex items-center justify-center rounded-full transition-all ${pathname.startsWith("/chapters")
-                          ? "bg-surface text-primary shadow-sm ring-1 ring-hairline"
-                          : "text-ink-muted hover:text-ink hover:bg-surface-tonal"
-                          }`}
-                      >
-                        <BookOpen className="w-[18px] h-[18px]" strokeWidth={1.75} />
-                      </Link>
+                    {/* Chapters 1-5 Unified Page */}
+                    {renderNavLink(
+                      "/chapters",
+                      "เล่มรายงาน (บทที่ 1–5)",
+                      BookOpen,
+                      renderProgressBadge(badgeCounts?.chaptersSummary),
+                      false,
+                      isMobile
                     )}
 
                     {/* TK2 Weekly Progress */}
@@ -519,7 +491,7 @@ export function Sidebar({
                       "/tk2",
                       `บันทึก ทค.2 (${totalWeeks} สัปดาห์)`,
                       FileSpreadsheet,
-                      renderStatusIndicator("TK2"),
+                      renderProgressBadge(badgeCounts?.tk2Summary),
                       false,
                       isMobile
                     )}
@@ -634,9 +606,9 @@ export function Sidebar({
                         {openSections["LOCKED_PREVIEW"] && (
                           <div className="mt-1 ml-4 pl-2.5 border-l border-hairline space-y-0.5 opacity-75">
                             <Link
-                              href="/chapters/CH1"
+                              href="/chapters"
                               prefetch={LINK_PREFETCH}
-                              onClick={() => isMobile && handleMobileNavigate("/chapters/CH1")}
+                              onClick={() => isMobile && handleMobileNavigate("/chapters")}
                               className="flex items-center justify-between px-3 min-h-[34px] rounded-full text-xs text-ink-muted hover:text-ink hover:bg-surface-tonal transition"
                             >
                               <span>เล่มรายงาน บทที่ 1–5</span>
@@ -824,15 +796,14 @@ export function Sidebar({
               </div>
             )}
             {renderNavLink("/announcements", "ประกาศรายวิชา", Megaphone, null, false, isMobile)}
-            {userRole !== "STUDENT" &&
-              renderNavLink(
-                "/settings",
-                "โปรไฟล์และลายเซ็น",
-                Settings,
-                null,
-                false,
-                isMobile
-              )}
+            {renderNavLink(
+              "/settings",
+              userRole === "STUDENT" ? "ตั้งค่าบัญชีและโปรไฟล์" : "โปรไฟล์และลายเซ็น",
+              Settings,
+              null,
+              false,
+              isMobile
+            )}
           </div>
         </div>
 
@@ -841,10 +812,23 @@ export function Sidebar({
           <div className="p-3 shrink-0 mt-auto">
             {!compactRail ? (
               <div className="flex items-center justify-between gap-2.5 px-2 py-1.5 rounded-2xl hover:bg-surface-tonal/70 transition-colors">
-                <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                  <div className="w-9 h-9 rounded-full bg-slate-800 text-white flex items-center justify-center font-semibold text-xs shrink-0">
-                    {avatarLetter}
-                  </div>
+                <Link
+                  href="/settings"
+                  prefetch={LINK_PREFETCH}
+                  onClick={() => isMobile && handleMobileNavigate("/settings")}
+                  className="flex items-center gap-2.5 min-w-0 flex-1 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                >
+                  {currentUser.avatarUrl ? (
+                    <img
+                      src={currentUser.avatarUrl}
+                      alt={currentUser.name}
+                      className="w-9 h-9 rounded-full object-cover border border-hairline shrink-0"
+                    />
+                  ) : (
+                    <div className="w-9 h-9 rounded-full bg-slate-800 text-white flex items-center justify-center font-semibold text-xs shrink-0">
+                      {avatarLetter}
+                    </div>
+                  )}
                   <div className="min-w-0 flex-1">
                     <p className="text-xs font-semibold text-ink truncate leading-tight">
                       {currentUser.name}
@@ -854,7 +838,7 @@ export function Sidebar({
                       {currentUser.isDepartmentHead ? " • หัวหน้าแผนก" : ""}
                     </p>
                   </div>
-                </div>
+                </Link>
 
                 <button
                   type="button"
@@ -879,17 +863,28 @@ export function Sidebar({
                 >
                   <LogOut className="w-[18px] h-[18px]" strokeWidth={1.75} />
                 </button>
-                <div
-                  tabIndex={0}
+                <Link
+                  href="/settings"
+                  prefetch={LINK_PREFETCH}
                   aria-label={`${currentUser.name} (${getRoleLabel(currentUser.role)})`}
                   {...getTooltipHandlers(
                     `${currentUser.name} (${getRoleLabel(currentUser.role)})`,
                     true
                   )}
-                  className="w-9 h-9 rounded-full bg-slate-800 text-white flex items-center justify-center font-semibold text-xs shrink-0 cursor-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  className="w-9 h-9 rounded-full flex items-center justify-center shrink-0 overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                 >
-                  {avatarLetter}
-                </div>
+                  {currentUser.avatarUrl ? (
+                    <img
+                      src={currentUser.avatarUrl}
+                      alt={currentUser.name}
+                      className="w-9 h-9 rounded-full object-cover border border-hairline"
+                    />
+                  ) : (
+                    <div className="w-9 h-9 rounded-full bg-slate-800 text-white flex items-center justify-center font-semibold text-xs">
+                      {avatarLetter}
+                    </div>
+                  )}
+                </Link>
               </div>
             )}
           </div>

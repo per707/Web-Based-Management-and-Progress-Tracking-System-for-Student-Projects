@@ -207,6 +207,44 @@ export default async function DashboardLayout({
   const tier1Pending = user.role === "ADVISOR" ? pendingCount : 0;
   const tier2Pending = user.role === "INSTRUCTOR" ? pendingCount : 0;
 
+  const chaptersTasks =
+    taskCategories.find((c) => c.code === "CHAPTERS")?.tasks ?? [];
+  const tk2TaskId =
+    taskCategories.flatMap((c) => c.tasks).find((t) => t.code === "TK2")?.id ||
+    null;
+
+  const chaptersSummary = {
+    approved: chaptersTasks.filter((t) =>
+      allSubmissions.some(
+        (s) => s.taskId === t.id && s.weekNumber === 0 && s.status === "APPROVED"
+      )
+    ).length,
+    total: chaptersTasks.length || 5,
+    needsRevision: chaptersTasks.filter((t) =>
+      allSubmissions.some(
+        (s) =>
+          s.taskId === t.id &&
+          s.weekNumber === 0 &&
+          (s.status === "CHANGES_REQUESTED_TIER1" ||
+            s.status === "CHANGES_REQUESTED_TIER2")
+      )
+    ).length,
+  };
+
+  const tk2Subs = tk2TaskId
+    ? allSubmissions.filter((s) => s.taskId === tk2TaskId && s.weekNumber > 0)
+    : [];
+  const tk2Summary = {
+    approved: tk2Subs.filter((s) => s.status === "APPROVED").length,
+    total:
+      activeGroup?.track?.totalWeeks || (user.programLevel === "PVS" ? 15 : 18),
+    needsRevision: tk2Subs.filter(
+      (s) =>
+        s.status === "CHANGES_REQUESTED_TIER1" ||
+        s.status === "CHANGES_REQUESTED_TIER2"
+    ).length,
+  };
+
   return (
     <DashboardShell
       currentUser={user}
@@ -225,6 +263,8 @@ export default async function DashboardLayout({
         instructorDefensePending,
         deptHeadPending,
         assignmentsPending,
+        chaptersSummary,
+        tk2Summary,
       }}
     >
       <AutoRefreshListener />

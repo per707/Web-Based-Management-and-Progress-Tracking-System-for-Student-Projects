@@ -6,6 +6,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { PdfDocumentViewer } from "@/components/PdfDocumentViewer";
 import { PdfSignerModal } from "@/components/pdf-signer/PdfSignerModal";
 import { computeTk2WeekTiming, getTopicDefensePassedAt } from "@/lib/tk2Deadline";
+import { MAX_COMMENT_LENGTH } from "@/lib/textLimits";
 import {
   FileText,
   CheckCircle,
@@ -308,7 +309,10 @@ export function ReviewCard({
                     key={preset}
                     type="button"
                     onClick={() => {
-                      setComment((prev) => (prev ? `${prev}\n• ${preset}` : `• ${preset}`));
+                      setComment((prev) => {
+                        const next = prev ? `${prev}\n• ${preset}` : `• ${preset}`;
+                        return next.slice(0, MAX_COMMENT_LENGTH);
+                      });
                       if (errorMsg) setErrorMsg(null);
                     }}
                     className="text-[11px] px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition-colors"
@@ -322,6 +326,7 @@ export function ReviewCard({
 
           <textarea
             value={comment}
+            maxLength={MAX_COMMENT_LENGTH}
             onChange={(e) => {
               setComment(e.target.value);
               if (errorMsg) setErrorMsg(null);
@@ -337,11 +342,18 @@ export function ReviewCard({
                 : "border-rose-300 focus-visible:ring-rose-500/30 focus-visible:border-rose-500 bg-rose-50/20"
               }`}
           />
-          {action === "APPROVE" && !comment.trim() && (
-            <p className="text-xs text-slate-500 mt-1 italic">
-              ℹ️ หากไม่พิมพ์ข้อความ ระบบจะบันทึกข้อความมาตรฐาน &quot;ผ่านการอนุมัติตามเกณฑ์มาตรฐาน&quot; ลงในความเห็นจากอาจารย์ผู้ตรวจให้อัตโนมัติ
-            </p>
-          )}
+          <div className="flex items-center justify-between gap-2 mt-1">
+            {action === "APPROVE" && !comment.trim() ? (
+              <p className="text-xs text-slate-500 italic">
+                หากไม่พิมพ์ข้อความ ระบบจะบันทึกข้อความมาตรฐาน &quot;ผ่านการอนุมัติตามเกณฑ์มาตรฐาน&quot; ให้อัตโนมัติ
+              </p>
+            ) : (
+              <span />
+            )}
+            <span className="text-[11px] text-ink-muted tabular-nums shrink-0">
+              {comment.length}/{MAX_COMMENT_LENGTH.toLocaleString("th-TH")} ตัวอักษร
+            </span>
+          </div>
         </div>
 
         {errorMsg && (

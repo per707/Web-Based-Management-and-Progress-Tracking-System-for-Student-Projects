@@ -2,12 +2,11 @@
 
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
+import { ExpandableText } from "@/components/ExpandableText";
 import {
   MessageSquare,
   Clock,
   ChevronRight,
-  ChevronDown,
-  ChevronUp,
   History,
   AlertCircle,
   CheckCircle2,
@@ -39,7 +38,6 @@ export function StickyFeedback({
   submissionStatus,
 }: StickyFeedbackProps) {
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [expandedLatest, setExpandedLatest] = useState(false);
 
   // Guarantee descending sort (newest first)
   const sortedFeedbacks = [...(feedbacks || [])].sort(
@@ -49,8 +47,6 @@ export function StickyFeedback({
   const totalCount = sortedFeedbacks.length;
   const latestFeedback = sortedFeedbacks[0];
   const latestComment = (latestFeedback?.comment || "").trim();
-  const isLatestLong =
-    latestComment.length > 220 || latestComment.split("\n").length > 4;
 
   useEffect(() => {
     if (!historyOpen) return;
@@ -210,29 +206,13 @@ export function StickyFeedback({
                     : "อาจารย์ประจำวิชา"}
                 </p>
 
-                <div className="space-y-1.5">
-                  <p
-                    className={`text-xs sm:text-sm text-ink leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${
-                      !expandedLatest && isLatestLong ? "line-clamp-4" : ""
-                    }`}
-                  >
-                    {latestComment || "(ไม่มีข้อความระบุเพิ่มเติม)"}
-                  </p>
-                  {isLatestLong && (
-                    <button
-                      type="button"
-                      onClick={() => setExpandedLatest((prev) => !prev)}
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-primary hover:text-primary-hover transition"
-                    >
-                      <span>{expandedLatest ? "ย่อลง" : "อ่านทั้งหมด"}</span>
-                      {expandedLatest ? (
-                        <ChevronUp className="w-3.5 h-3.5" />
-                      ) : (
-                        <ChevronDown className="w-3.5 h-3.5" />
-                      )}
-                    </button>
-                  )}
-                </div>
+                <ExpandableText
+                  text={latestComment || "(ไม่มีข้อความระบุเพิ่มเติม)"}
+                  modalTitle="ความเห็นจากอาจารย์ผู้ตรวจ"
+                  previewChars={160}
+                  maxLines={3}
+                  className="text-xs sm:text-sm text-ink leading-relaxed"
+                />
               </div>
 
               {totalCount > 1 && (
@@ -354,15 +334,21 @@ export function StickyFeedback({
                         </span>
                       </div>
 
-                      <p
-                        className={`text-xs leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] p-3 rounded-xl ${
+                      <div
+                        className={`p-3 rounded-xl ${
                           isApproved
                             ? "bg-emerald-50/55 text-ink"
                             : "bg-rose-50/65 text-ink"
                         }`}
                       >
-                        {item.comment || "(ไม่มีข้อความระบุเพิ่มเติม)"}
-                      </p>
+                        <ExpandableText
+                          text={item.comment || "(ไม่มีข้อความระบุเพิ่มเติม)"}
+                          modalTitle={`ความเห็นรอบที่ ${roundNumber} — ${item.reviewer?.name || "อาจารย์ผู้ตรวจ"}`}
+                          previewChars={180}
+                          maxLines={4}
+                          className="text-xs leading-relaxed text-ink"
+                        />
+                      </div>
                     </div>
                   );
                 })}

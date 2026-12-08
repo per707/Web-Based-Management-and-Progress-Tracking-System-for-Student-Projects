@@ -1,11 +1,10 @@
 import { getCurrentUser } from "@/lib/auth";
-import { getActiveTermWithTracks } from "@/lib/academic";
+import { getActiveTermWithTracks, resolveTrackForStudent } from "@/lib/academic";
 import { getProgramLevelLabel } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { isLocalStorageDriver } from "@/lib/supabase";
 import Link from "next/link";
 import {
-  BookOpen,
   CheckCircle2,
   Clock,
   Users,
@@ -28,6 +27,9 @@ import {
   Upload,
 } from "lucide-react";
 import { getStatusBadge } from "@/lib/workflow";
+import { computeTk2WeekTiming, getTopicDefensePassedAt } from "@/lib/tk2Deadline";
+import { ExpandableText } from "@/components/ExpandableText";
+import { EnrollNewTermBox } from "@/components/EnrollNewTermBox";
 
 function formatSubmissionActionUrl(sub: { task?: { code?: string } | null } | null) {
   if (!sub?.task?.code) return "/tk2";
@@ -57,7 +59,7 @@ export default async function DashboardPage() {
 
     if (!group) {
       const pendingInvitations = await prisma.groupMember.findMany({
-        where: { userId: user.id, status: "PENDING" },
+        where: { userId: user.id, status: "PENDING", group: { isLocked: false } },
         include: {
           group: {
             include: {
@@ -114,6 +116,16 @@ export default async function DashboardPage() {
             </div>
           )}
 
+          {(!user.enrolledTrackId || !user.enrolledTrack?.term?.isActive) && (
+            <EnrollNewTermBox
+              currentTrackLabel={
+                user.enrolledTrack
+                  ? `${getProgramLevelLabel(user.enrolledTrack.level)} ${user.enrolledTrack.majorName} (${user.enrolledTrack.term.semester}/${user.enrolledTrack.term.academicYear})`
+                  : null
+              }
+            />
+          )}
+
           <Link
             href="/group"
             className="inline-flex items-center justify-center gap-2 w-full sm:w-auto min-h-[44px] px-6 py-2.5 rounded-full font-semibold text-sm text-white bg-primary hover:bg-primary-hover active:scale-[0.99] transition shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
@@ -131,16 +143,14 @@ export default async function DashboardPage() {
 
     // 1. Determine Track config (ปวช. 18 สัปดาห์ vs ปวส. 15 สัปดาห์) & current academic week
     const groupTrack = group.track;
-    const activeTerm = !groupTrack ? await getActiveTermWithTracks() : null;
-    const matchedTrack =
-      groupTrack ||
-      activeTerm?.tracks.find(
-        (t) =>
-          (user.majorCode && t.code === user.majorCode) ||
-          (user.programLevel && t.level === user.programLevel)
-      ) ||
-      activeTerm?.tracks[0];
-    const displayTerm = groupTrack?.term || activeTerm;
+    const resolvedStudentTrack = !groupTrack
+      ? await resolveTrackForStudent({
+          programLevel: user.programLevel,
+          majorCode: user.majorCode,
+        })
+      : null;
+    const matchedTrack = groupTrack || resolvedStudentTrack?.track;
+    const displayTerm = groupTrack?.term || resolvedStudentTrack?.term;
 
     const semesterConfig = {
       semester: displayTerm?.semester || 1,
@@ -172,6 +182,8 @@ export default async function DashboardPage() {
       feedbacksCount,
       latestFeedback,
       trackSchedules,
+      appendixTasks,
+      courseAssignments,
     ] = await Promise.all([
       prisma.deliverableTask.findMany({
         where: { category: { code: "CHAPTERS" } },
@@ -235,6 +247,36 @@ export default async function DashboardPage() {
             orderBy: { weekNumber: "asc" },
           })
         : Promise.resolve([]),
+      prisma.deliverableTask.findMany({
+        where: { category: { code: "APPENDIX" } },
+        orderBy: { sequence: "asc" },
+        include: {
+          submissions: {
+            where: { groupId: group.id, weekNumber: 0 },
+            select: { status: true, submittedAt: true },
+          },
+        },
+      }),
+      group.topicDefense?.status === "PASSED" && matchedTrack?.id
+        ? prisma.courseAssignment.findMany({
+            where: { trackId: matchedTrack.id },
+            include: {
+              slots: { select: { id: true } },
+              submissions: {
+                where: { groupId: group.id },
+                select: {
+                  id: true,
+                  status: true,
+                  submittedAt: true,
+                  reviewedAt: true,
+                  reviewComment: true,
+                  reviewedBy: { select: { name: true } },
+                },
+              },
+            },
+            orderBy: [{ dueDate: "asc" }, { createdAt: "desc" }],
+          })
+        : Promise.resolve([]),
     ]);
 
     const totalWeeks = semesterConfig?.totalWeeks || 18;
@@ -282,28 +324,80 @@ export default async function DashboardPage() {
       (c) => c.submissions[0]?.status === "APPROVED"
     ).length;
 
-    // Academic deadline calculations (prefer real WeeklyTk2Schedule for this track)
+    // Academic deadline calculations synced with /tk2 (Topic Defense baseline week)
+    const nowMs = Date.now();
+    const defensePassedAt = getTopicDefensePassedAt(defense);
     const currentWeekSchedule = trackSchedules.find((s) => s.weekNumber === currentWeek);
     const semStartDate = semesterConfig?.startDate ? new Date(semesterConfig.startDate) : new Date();
     const currentWeekStart = currentWeekSchedule?.startDate
       ? new Date(currentWeekSchedule.startDate)
       : new Date(semStartDate.getTime() + (currentWeek - 1) * 7 * 24 * 60 * 60 * 1000);
-    const currentWeekDue = currentWeekSchedule?.endDate
+    const fallbackWeekDue = currentWeekSchedule?.endDate
       ? new Date(currentWeekSchedule.endDate)
       : new Date(currentWeekStart.getTime() + 6 * 24 * 60 * 60 * 1000);
-    const diffTime = currentWeekDue.getTime() - Date.now();
+
+    const currentWeekTiming =
+      trackSchedules.length > 0
+        ? computeTk2WeekTiming({
+            weekNumber: currentWeek,
+            schedules: trackSchedules,
+            passedAt: defensePassedAt,
+            submission: tk2CurrentWeekSub,
+            nowMs,
+          })
+        : null;
+
+    const currentWeekDue = currentWeekTiming?.effectiveDeadlineMs
+      ? new Date(currentWeekTiming.effectiveDeadlineMs)
+      : fallbackWeekDue;
+    const overdueTk2Count = trackSchedules.filter((s) => {
+      const sub = allTk2Submissions.find((item) => item.weekNumber === s.weekNumber);
+      return computeTk2WeekTiming({
+        weekNumber: s.weekNumber,
+        schedules: trackSchedules,
+        passedAt: defensePassedAt,
+        submission: sub,
+        nowMs,
+      }).showOverdueNotSubmitted;
+    }).length;
+
+    const diffTime = currentWeekDue.getTime() - nowMs;
     const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
     const currentWeekDueFormatted = currentWeekDue.toLocaleDateString("th-TH", {
       day: "numeric",
       month: "short",
       year: "2-digit",
     });
-    const daysRemainingText =
-      diffDays > 0
-        ? `เหลืออีก ${diffDays} วัน`
-        : diffDays === 0
-        ? "ครบกำหนดวันนี้"
-        : "เลยกำหนดส่ง";
+    const daysRemainingText = currentWeekTiming?.showOverdueNotSubmitted
+      ? `ส่งล่าช้า (${currentWeekTiming.lateDays} วัน)`
+      : diffDays > 0
+      ? `เหลืออีก ${diffDays} วัน`
+      : diffDays === 0
+      ? "ครบกำหนดวันนี้"
+      : "เลยกำหนดส่ง";
+
+    // Assignments & Appendix summaries
+    const assignmentPriority = (status?: string) => {
+      if (status === "CHANGES_REQUESTED") return 0;
+      if (!status) return 1;
+      if (status === "SUBMITTED") return 2;
+      return 3;
+    };
+    const sortedAssignments = [...courseAssignments].sort(
+      (a, b) =>
+        assignmentPriority(a.submissions[0]?.status) -
+        assignmentPriority(b.submissions[0]?.status)
+    );
+    const assignmentsApprovedCount = courseAssignments.filter(
+      (a) => a.submissions[0]?.status === "APPROVED"
+    ).length;
+    const revisionAssignment = sortedAssignments.find(
+      (a) => a.submissions[0]?.status === "CHANGES_REQUESTED"
+    );
+    const unsubmittedAssignment = sortedAssignments.find((a) => !a.submissions[0]);
+    const incompleteAppendix = appendixTasks.find(
+      (t) => t.submissions[0]?.status !== "APPROVED"
+    );
 
     // Calculate overall progress & completed milestones (out of 5 major milestones)
     // Milestone 1: Group & Advisor (15%)
@@ -350,11 +444,14 @@ export default async function DashboardPage() {
     // Active review pill on Dark Navy Banner
     let bannerReviewStatus = "";
     if (activeInReview) {
-      const tierText = activeInReview.status === "SUBMITTED_TIER1" ? "Tier 1" : "Tier 2";
+      const tierText =
+        activeInReview.status === "SUBMITTED_TIER1" ? "รอที่ปรึกษา" : "รอประจำวิชา";
       const docLabel =
         activeInReview.task?.code === "TK2"
           ? `ทค.2 (${tierText})`
-          : `บทที่ ${activeInReview.task?.code?.replace("CH", "") || "1"} (${tierText})`;
+          : activeInReview.task?.code?.startsWith("CH")
+          ? `บทที่ ${activeInReview.task?.code?.replace("CH", "") || "1"} (${tierText})`
+          : `${activeInReview.task?.title || "เอกสาร"} (${tierText})`;
       bannerReviewStatus = ` • อยู่ระหว่างพิจารณา ${docLabel}`;
     }
 
@@ -364,12 +461,18 @@ export default async function DashboardPage() {
       ? "/defense"
       : revisionSubmission
       ? formatSubmissionActionUrl(revisionSubmission)
+      : revisionAssignment
+      ? `/assignments/${revisionAssignment.id}`
       : activeInReview
       ? formatSubmissionActionUrl(activeInReview)
       : !tk2CurrentWeekSub
       ? "/tk2"
+      : unsubmittedAssignment
+      ? `/assignments/${unsubmittedAssignment.id}`
       : approvedChaptersCount < 5
       ? `/chapters/${chapters[approvedChaptersCount]?.code || "CH1"}`
+      : incompleteAppendix
+      ? `/appendix/${incompleteAppendix.code}`
       : "/tk-forms";
 
     const quickActionLabel = !hasAdvisorLocked
@@ -400,10 +503,16 @@ export default async function DashboardPage() {
         : "ยื่นแบบ ทค.1 เสนอหัวข้อ"
       : revisionSubmission
       ? "อัปโหลดเอกสารฉบับแก้ไข"
+      : revisionAssignment
+      ? "แก้ไขงานสอบย่อยที่ส่งกลับ"
       : !tk2CurrentWeekSub
       ? `ส่งรายงาน ทค.2 (สัปดาห์ที่ ${currentWeek})`
+      : unsubmittedAssignment
+      ? "ส่งงานสอบย่อยที่ได้รับมอบหมาย"
       : approvedChaptersCount < 5
       ? `ส่งรายงาน บทที่ ${approvedChaptersCount + 1}`
+      : incompleteAppendix
+      ? "ส่งส่วนประกอบเล่มที่เหลือ"
       : "ดูแบบฟอร์ม ทค. ทั้งหมด";
 
     const membersText =
@@ -447,12 +556,12 @@ export default async function DashboardPage() {
         };
       } else if (status === "SUBMITTED_TIER1") {
         badge = {
-          label: "รอที่ปรึกษาตรวจ (Tier 1)",
+          label: "รอที่ปรึกษาตรวจ",
           colorClass: "bg-status-warning-bg text-status-warning-fg",
         };
       } else if (status === "SUBMITTED_TIER2") {
         badge = {
-          label: "รอประจำวิชาอนุมัติ (Tier 2)",
+          label: "รอประจำวิชาอนุมัติ",
           colorClass: "bg-status-info-bg text-status-info-fg",
         };
       } else if (status === "CHANGES_REQUESTED_TIER1" || status === "CHANGES_REQUESTED_TIER2") {
@@ -798,6 +907,9 @@ export default async function DashboardPage() {
                 <div className="flex flex-wrap items-center gap-3 text-ink-muted font-medium">
                   <span>บทที่ 1–5: {approvedChaptersCount}/5</span>
                   <span>ทค.2: {tk2ApprovedCount}/{totalWeeks} สัปดาห์</span>
+                  {courseAssignments.length > 0 && (
+                    <span>สอบย่อย: {assignmentsApprovedCount}/{courseAssignments.length}</span>
+                  )}
                   {tk2PendingCount > 0 && <span>รอตรวจ: {tk2PendingCount}</span>}
                 </div>
               </div>
@@ -1106,6 +1218,9 @@ export default async function DashboardPage() {
                   </h2>
                   <p className="text-xs text-ink-secondary">
                     กำหนดรอบสัปดาห์นี้: {currentWeekDueFormatted} • ผ่านแล้ว {tk2ApprovedCount}/{totalWeeks} สัปดาห์
+                    {overdueTk2Count > 0 && (
+                      <span className="text-rose-600 font-semibold"> • ค้างส่ง {overdueTk2Count} สัปดาห์</span>
+                    )}
                   </p>
                 </div>
 
@@ -1161,13 +1276,39 @@ export default async function DashboardPage() {
                     อนุมัติแล้ว {approvedChaptersCount} จาก 5 บท
                     {activeChapterItem?.dateLabel ? ` • ${activeChapterItem.dateLabel}` : ""}
                   </p>
+
+                  {/* Compact 5-Chapter Status Dots (no duplicate list) */}
+                  <div className="flex items-center gap-1.5 pt-0.5">
+                    {chapterRows.map((ch) => {
+                      const st = chapters[ch.sequence - 1]?.submissions[0]?.status;
+                      const pillTone = ch.isApproved
+                        ? "bg-emerald-600 text-white"
+                        : ch.isLocked
+                        ? "bg-canvas text-ink-muted border border-hairline"
+                        : st?.includes("CHANGES_REQUESTED")
+                        ? "bg-rose-600 text-white"
+                        : st?.includes("SUBMITTED")
+                        ? "bg-sky-600 text-white"
+                        : "bg-primary-container text-primary-on-container";
+                      return (
+                        <Link
+                          key={ch.id}
+                          href={`/chapters/${ch.code}`}
+                          title={ch.title}
+                          className={`h-6 px-2.5 rounded-full text-[11px] font-bold inline-flex items-center justify-center transition hover:opacity-90 ${pillTone}`}
+                        >
+                          บท {ch.sequence}
+                        </Link>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 <Link
                   href={
                     approvedChaptersCount >= 5
-                      ? "/tk-forms"
-                      : activeChapterItem?.actionUrl || "/chapters/CH1"
+                      ? "/chapters"
+                      : activeChapterItem?.actionUrl || "/chapters"
                   }
                   className={`inline-flex items-center justify-center gap-2 min-h-[42px] px-4 py-2 rounded-full text-xs sm:text-sm font-semibold transition ${
                     approvedChaptersCount < 5 && activeChapterItem?.isPrimaryAction
@@ -1180,7 +1321,7 @@ export default async function DashboardPage() {
                   )}
                   <span>
                     {approvedChaptersCount >= 5
-                      ? "ไปหน้าแบบฟอร์ม ทค. และภาคผนวก"
+                      ? "เปิดหน้าเล่มรายงาน บทที่ 1–5"
                       : activeChapterItem?.isPrimaryAction
                       ? `อัปโหลดบทที่ ${activeChapterItem.sequence}`
                       : `เปิดดูบทที่ ${activeChapterItem?.sequence || 1}`}
@@ -1189,94 +1330,8 @@ export default async function DashboardPage() {
               </div>
             </div>
 
-            {/* B2. Main 2-Column Workspace (Desktop 8:4 / Mobile Stacked) */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-start">
-              {/* Left Column (8 cols): Chapters 1-5 */}
-              <div className="lg:col-span-8">
-                {/* Chapters 1-5 List */}
-                <div className="bg-surface rounded-3xl border border-hairline p-5 sm:p-6 shadow-[0_1px_2px_rgba(15,23,42,0.03)] space-y-3.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-hairline">
-                    <div className="flex items-center gap-2.5">
-                      <span className="w-8 h-8 rounded-xl bg-primary-container text-primary-on-container flex items-center justify-center shrink-0">
-                        <BookOpen className="w-4 h-4" strokeWidth={1.75} />
-                      </span>
-                      <h3 className="text-sm sm:text-base font-semibold text-ink">
-                        ความคืบหน้าเล่มโครงงาน (บทที่ 1–5)
-                      </h3>
-                    </div>
-                    <Link
-                      href="/tk-forms"
-                      className="text-xs font-semibold text-primary hover:underline"
-                    >
-                      แบบฟอร์ม ทค. & ภาคผนวก
-                    </Link>
-                  </div>
-
-                  <div className="space-y-2.5">
-                    {chapterRows.map((row) => (
-                      <div
-                        key={row.id}
-                        className={`p-3.5 sm:p-4 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition ${
-                          row.isLocked
-                            ? "bg-canvas/55 opacity-70"
-                            : "bg-canvas/50 hover:bg-canvas/90 border border-hairline/70"
-                        }`}
-                      >
-                        <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
-                          <div
-                            className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${
-                              row.isApproved
-                                ? "bg-emerald-600 text-white"
-                                : row.isLocked
-                                ? "bg-surface text-ink-muted border border-hairline"
-                                : "bg-primary-container text-primary-on-container"
-                            }`}
-                          >
-                            {row.isApproved ? <Check className="w-3.5 h-3.5" /> : row.sequence}
-                          </div>
-                          <div className="min-w-0 space-y-1">
-                            <div className="font-semibold text-sm text-ink leading-snug">
-                              {row.title}
-                            </div>
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span
-                                className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full ${row.statusBadge.colorClass}`}
-                              >
-                                {row.isLocked && <Lock className="w-3 h-3" />}
-                                <span>{row.statusBadge.label}</span>
-                              </span>
-                              {row.dateLabel && (
-                                <span className="text-[11px] text-ink-muted font-medium">
-                                  {row.dateLabel}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-
-                        {row.actionUrl && row.actionLabel && (
-                          <Link
-                            href={row.actionUrl}
-                            className={`inline-flex items-center justify-center gap-1.5 w-full sm:w-auto min-h-[40px] px-4 py-2 rounded-full text-xs font-semibold transition shrink-0 ${
-                              row.isPrimaryAction
-                                ? "text-white bg-primary hover:bg-primary-hover shadow-sm"
-                                : "text-ink-secondary bg-surface hover:bg-surface-tonal border border-hairline"
-                            }`}
-                          >
-                            {row.isPrimaryAction && <Upload className="w-3.5 h-3.5" />}
-                            <span>{row.actionLabel}</span>
-                          </Link>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              {/* Right Column (4 cols): Latest Feedback */}
-              <div className="lg:col-span-4">
-                {/* Feedback Widget */}
-                <div className="bg-surface rounded-3xl border border-hairline p-5 shadow-[0_1px_2px_rgba(15,23,42,0.03)] space-y-3.5">
+            {/* B2. Latest Feedback (Full Width) */}
+            <div className="bg-surface rounded-3xl border border-hairline p-5 sm:p-6 shadow-[0_1px_2px_rgba(15,23,42,0.03)] space-y-3.5">
                   <div className="flex items-center gap-2 pb-2.5 border-b border-hairline">
                     <MessageSquare className="w-4 h-4 text-amber-500" strokeWidth={1.75} />
                     <h3 className="text-sm font-semibold text-ink">ข้อเสนอแนะล่าสุด</h3>
@@ -1311,8 +1366,15 @@ export default async function DashboardPage() {
                         </span>
                       </div>
 
-                      <div className="p-3.5 rounded-2xl bg-canvas/80 text-xs text-ink-secondary italic leading-relaxed">
-                        &ldquo;{tk1OrDefenseFeedback.comment}&rdquo;
+                      <div className="p-3.5 rounded-2xl bg-canvas/80">
+                        <ExpandableText
+                          text={tk1OrDefenseFeedback.comment}
+                          modalTitle={`ข้อเสนอแนะ: ${tk1OrDefenseFeedback.reviewerName}`}
+                          previewChars={150}
+                          maxLines={3}
+                          quote
+                          className="text-xs text-ink-secondary italic leading-relaxed"
+                        />
                       </div>
 
                       <Link
@@ -1357,8 +1419,15 @@ export default async function DashboardPage() {
                         )}
                       </div>
 
-                      <div className="p-3.5 rounded-2xl bg-canvas/80 text-xs text-ink-secondary italic leading-relaxed">
-                        &ldquo;{latestFeedback.comment}&rdquo;
+                      <div className="p-3.5 rounded-2xl bg-canvas/80">
+                        <ExpandableText
+                          text={latestFeedback.comment}
+                          modalTitle={`ข้อเสนอแนะจาก ${latestFeedback.reviewer?.name || "อาจารย์ผู้ตรวจ"}`}
+                          previewChars={150}
+                          maxLines={3}
+                          quote
+                          className="text-xs text-ink-secondary italic leading-relaxed"
+                        />
                       </div>
 
                       <Link
@@ -1374,8 +1443,6 @@ export default async function DashboardPage() {
                       ยังไม่มีข้อเสนอแนะใหม่จากอาจารย์
                     </div>
                   )}
-                </div>
-              </div>
             </div>
           </div>
         )}

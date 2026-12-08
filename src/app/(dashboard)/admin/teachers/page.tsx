@@ -416,21 +416,24 @@ export default async function AdminTeachersPage() {
                           </ServerActionForm>
                         )}
 
-                        <form
-                          action={async () => {
-                            "use server";
-                            await deleteUserAction(t.id);
-                          }}
+                        <ServerActionForm
+                          action={deleteUserAction}
+                          confirmTitle="ยืนยันการลบอาจารย์"
+                          confirmMessage={`ต้องการลบบัญชีอาจารย์ "${t.name}" (${t.username}) ใช่หรือไม่?`}
+                          confirmVariant="danger"
+                          successMessage="ลบข้อมูลอาจารย์เรียบร้อยแล้ว"
                           className="inline"
                         >
+                          <input type="hidden" name="userId" value={t.id} />
                           <button
                             type="submit"
                             title="ลบอาจารย์"
+                            aria-label={`ลบอาจารย์ ${t.name}`}
                             className="p-1.5 text-slate-400 hover:text-rose-600 rounded hover:bg-rose-50"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
-                        </form>
+                        </ServerActionForm>
                       </div>
                     </td>
                   </tr>

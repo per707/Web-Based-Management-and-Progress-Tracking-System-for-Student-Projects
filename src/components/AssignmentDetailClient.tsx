@@ -8,8 +8,10 @@ import {
   submitAssignmentAction,
 } from "@/actions/assignmentActions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { ExpandableText } from "@/components/ExpandableText";
 import { PdfDocumentViewer } from "@/components/PdfDocumentViewer";
 import { getProgramLevelLabel } from "@/lib/permissions";
+import { MAX_COMMENT_LENGTH } from "@/lib/textLimits";
 import {
   ArrowLeft,
   Calendar,
@@ -409,9 +411,13 @@ export function AssignmentDetailClient({
           </div>
 
           {assignment.description && (
-            <p className="text-xs sm:text-sm text-ink-secondary whitespace-pre-wrap leading-relaxed">
-              {assignment.description}
-            </p>
+            <ExpandableText
+              text={assignment.description}
+              modalTitle={`รายละเอียด: ${assignment.title}`}
+              previewChars={220}
+              maxLines={3}
+              className="text-xs sm:text-sm text-ink-secondary leading-relaxed"
+            />
           )}
 
           {assignment.dueDate && (
@@ -426,25 +432,46 @@ export function AssignmentDetailClient({
       {/* STUDENT VIEW */}
       {userRole === "STUDENT" && (
         <div className="space-y-5">
+          {mySubmission?.status === "SUBMITTED" && (
+            <div className="p-3.5 rounded-2xl bg-status-info-bg/70 border border-blue-200 text-xs text-status-info-fg flex items-start gap-2.5">
+              <Clock className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>
+                งานนี้อยู่ในคิวรออาจารย์ประจำวิชาตรวจ สามารถแก้ไขไฟล์หรือลิงก์แล้วกดส่งซ้ำเพื่ออัปเดตก่อนอาจารย์ตรวจได้
+              </span>
+            </div>
+          )}
+
           {mySubmission?.status === "CHANGES_REQUESTED" && mySubmission.reviewComment && (
-            <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-xs text-rose-900 space-y-1">
+            <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-xs text-rose-900 space-y-1.5">
               <div className="font-bold flex items-center gap-1.5 text-rose-800">
                 <AlertTriangle className="w-4 h-4 shrink-0" />
                 <span>อาจารย์ประจำวิชาแจ้งให้ปรับปรุงแก้ไข</span>
               </div>
-              <p className="whitespace-pre-wrap leading-relaxed pl-5.5">
-                {mySubmission.reviewComment}
-              </p>
+              <div className="pl-5.5">
+                <ExpandableText
+                  text={mySubmission.reviewComment}
+                  modalTitle="ข้อเสนอแนะจากอาจารย์ประจำวิชา"
+                  previewChars={160}
+                  maxLines={3}
+                  className="text-xs text-rose-900 leading-relaxed"
+                />
+              </div>
             </div>
           )}
 
           {isMyApproved && (
             <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 flex items-start gap-2.5">
               <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
-              <div className="space-y-0.5">
+              <div className="space-y-1 min-w-0 flex-1">
                 <strong className="font-bold block">ผ่านการตรวจสอบย่อยเรียบร้อยแล้ว</strong>
                 {mySubmission?.reviewComment && (
-                  <p className="text-emerald-800">{mySubmission.reviewComment}</p>
+                  <ExpandableText
+                    text={mySubmission.reviewComment}
+                    modalTitle="ความเห็นการตรวจสอบย่อย"
+                    previewChars={160}
+                    maxLines={3}
+                    className="text-xs text-emerald-800 leading-relaxed"
+                  />
                 )}
               </div>
             </div>
@@ -717,26 +744,39 @@ export function AssignmentDetailClient({
                     )}
 
                     {sub?.reviewComment && sub.status !== "SUBMITTED" && (
-                      <div className="p-3 rounded-2xl bg-canvas text-xs text-ink-secondary">
-                        <strong>ความเห็นผู้ตรวจล่าสุด:</strong> {sub.reviewComment}
+                      <div className="p-3 rounded-2xl bg-canvas text-xs text-ink-secondary space-y-1">
+                        <strong className="block text-ink">ความเห็นผู้ตรวจล่าสุด:</strong>
+                        <ExpandableText
+                          text={sub.reviewComment}
+                          modalTitle={`ความเห็นผู้ตรวจ — ${g.projectCode || g.titleTh}`}
+                          previewChars={160}
+                          maxLines={3}
+                          className="text-xs text-ink-secondary leading-relaxed"
+                        />
                       </div>
                     )}
 
                     {/* Review Controls for Instructor when SUBMITTED */}
                     {canReview && sub?.status === "SUBMITTED" && (
-                      <div className="pt-3 border-t border-hairline space-y-3">
-                        <textarea
-                          rows={2}
-                          value={reviewComments[sub.id] ?? ""}
-                          onChange={(e) =>
-                            setReviewComments((prev) => ({
-                              ...prev,
-                              [sub.id]: e.target.value,
-                            }))
-                          }
-                          placeholder="ข้อเสนอแนะเพิ่มเติม (จำเป็นต้องระบุหากส่งกลับแก้ไข)..."
-                          className="w-full p-2.5 rounded-xl border border-hairline bg-surface text-xs"
-                        />
+                      <div className="pt-3 border-t border-hairline space-y-2.5">
+                        <div className="space-y-1">
+                          <textarea
+                            rows={2}
+                            maxLength={MAX_COMMENT_LENGTH}
+                            value={reviewComments[sub.id] ?? ""}
+                            onChange={(e) =>
+                              setReviewComments((prev) => ({
+                                ...prev,
+                                [sub.id]: e.target.value,
+                              }))
+                            }
+                            placeholder="ข้อเสนอแนะเพิ่มเติม (จำเป็นต้องระบุหากส่งกลับแก้ไข)..."
+                            className="w-full p-2.5 rounded-xl border border-hairline bg-surface text-xs"
+                          />
+                          <div className="text-right text-[11px] text-ink-muted tabular-nums">
+                            {(reviewComments[sub.id] ?? "").length}/{MAX_COMMENT_LENGTH.toLocaleString("th-TH")} ตัวอักษร
+                          </div>
+                        </div>
 
                         {subErr && (
                           <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-center gap-2">

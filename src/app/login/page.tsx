@@ -1,28 +1,27 @@
 import { getDemoUsers } from "@/lib/auth";
 import { LoginFormClient } from "@/components/LoginFormClient";
-import { GraduationCap } from "lucide-react";
 
 export const dynamic = "force-dynamic";
 
-export default async function LoginPage() {
-  const demoUsers = await getDemoUsers();
+export default async function LoginPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ pwChanged?: string }>;
+}) {
+  const [demoUsers, params] = await Promise.all([getDemoUsers(), searchParams]);
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 flex items-center justify-center p-4">
-      <div className="w-full max-w-xl bg-white rounded-3xl p-6 sm:p-8 shadow-2xl border border-slate-100">
-        <div className="text-center mb-6">
-          <div className="w-14 h-14 rounded-2xl bg-gradient-to-tr from-indigo-600 to-blue-500 text-white flex items-center justify-center mx-auto mb-3 shadow-lg shadow-indigo-500/30">
-            <GraduationCap className="w-8 h-8" />
-          </div>
-          <h1 className="text-xl font-black text-slate-800 tracking-tight">
-            ระบบติดตามโครงงานนักศึกษา
-          </h1>
-          <p className="text-xs text-slate-500 mt-1">
-            Student Project Management System (ปวช. 18 สัปดาห์ • ปวส. 15 สัปดาห์)
-          </p>
-        </div>
+    <div className="min-h-screen bg-canvas flex flex-col items-center justify-center p-4 sm:p-6 md:p-8">
+      <div className="w-full max-w-[900px] space-y-4">
+        <LoginFormClient
+          demoUsers={demoUsers}
+          passwordChangedNotice={params?.pwChanged === "1"}
+        />
 
-        <LoginFormClient demoUsers={demoUsers} />
+        <footer className="px-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-muted">
+          <span>แผนกวิชาเทคโนโลยีคอมพิวเตอร์</span>
+          <span>ระบบบริหารจัดการวิชาโครงงาน (ปวช. / ปวส.)</span>
+        </footer>
       </div>
     </div>
   );

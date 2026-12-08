@@ -3,8 +3,10 @@
 import { useState, useTransition } from "react";
 import { deptHeadReviewTk1Action } from "@/actions/groupAndDefenseActions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { ExpandableText } from "@/components/ExpandableText";
 import { PdfSignerModal } from "@/components/pdf-signer/PdfSignerModal";
 import { getProgramLevelLabel } from "@/lib/permissions";
+import { MAX_COMMENT_LENGTH } from "@/lib/textLimits";
 import Link from "next/link";
 import {
   CheckCircle2,
@@ -275,11 +277,14 @@ export function DeptHeadApprovalsClient({
 
                   {/* Student Submission Info & Attached TK1 File */}
                   <div className="p-3.5 rounded-xl bg-indigo-50/50 border border-indigo-100 flex flex-wrap items-center justify-between gap-3 text-xs">
-                    <div className="space-y-1">
+                    <div className="space-y-1 min-w-0 flex-1">
                       <span className="font-bold text-indigo-950 block">รายละเอียดที่นักศึกษายื่นประกอบ ทค.1:</span>
-                      <p className="text-slate-700">
-                        {def?.tk1Note || "ยื่นขออนุมัติหัวข้อโครงงานตามแบบ ทค.1"}
-                      </p>
+                      <ExpandableText
+                        text={def?.tk1Note || "ยื่นขออนุมัติหัวข้อโครงงานตามแบบ ทค.1"}
+                        modalTitle="รายละเอียดที่นักศึกษายื่นประกอบ ทค.1"
+                        maxLines={2}
+                        className="text-xs text-slate-700"
+                      />
                     </div>
                     {def?.tk1FileUrl ? (
                       <div className="flex flex-wrap items-center gap-2">
@@ -308,11 +313,17 @@ export function DeptHeadApprovalsClient({
                   {/* Dept Head Comment + Actions */}
                   <div className="pt-2 space-y-3">
                     <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">
-                        ความเห็นหัวหน้าแผนกวิชา (บังคับกรอกกรณีส่งกลับแก้ไข):
-                      </label>
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <label className="text-xs font-bold text-slate-700">
+                          ความเห็นหัวหน้าแผนกวิชา (บังคับกรอกกรณีส่งกลับแก้ไข):
+                        </label>
+                        <span className="text-[11px] text-slate-400 tabular-nums">
+                          {(comments[g.id] || "").length}/{MAX_COMMENT_LENGTH}
+                        </span>
+                      </div>
                       <input
                         type="text"
+                        maxLength={MAX_COMMENT_LENGTH}
                         value={comments[g.id] || ""}
                         onChange={(e) =>
                           setComments((prev) => ({ ...prev, [g.id]: e.target.value }))
@@ -395,9 +406,16 @@ export function DeptHeadApprovalsClient({
                     </div>
                     <h4 className="font-bold text-slate-800 mt-1">{g.titleTh}</h4>
                     {def?.tk1DeptHeadComment && (
-                      <p className="text-slate-500 mt-0.5 italic">
-                        ความเห็นหัวหน้าแผนก: &quot;{def.tk1DeptHeadComment}&quot;
-                      </p>
+                      <div className="mt-1 italic text-slate-500">
+                        <span className="font-semibold not-italic">ความเห็นหัวหน้าแผนก: </span>
+                        <ExpandableText
+                          text={def.tk1DeptHeadComment}
+                          modalTitle="ความเห็นหัวหน้าแผนกวิชา"
+                          maxLines={2}
+                          quote
+                          className="text-xs text-slate-500"
+                        />
+                      </div>
                     )}
                   </div>
                   <Link

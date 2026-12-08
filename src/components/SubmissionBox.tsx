@@ -66,8 +66,16 @@ export function SubmissionBox({
   const status = currentSubmission?.status || "DRAFT";
   const badge = getStatusBadge(status);
 
+  const hasTier2ChangesHistory =
+    Array.isArray(currentSubmission?.feedbacks) &&
+    currentSubmission.feedbacks.some(
+      (f: any) => f.reviewerTier === 2 && f.action === "REQUEST_CHANGES"
+    );
+
   const canUnsubmit =
-    userRole === "STUDENT" && status === "SUBMITTED_TIER1";
+    userRole === "STUDENT" &&
+    (status === "SUBMITTED_TIER1" ||
+      (status === "SUBMITTED_TIER2" && hasTier2ChangesHistory));
 
   const isSubmittedWaitingReview =
     status === "SUBMITTED_TIER1" || status === "SUBMITTED_TIER2";
@@ -160,6 +168,10 @@ export function SubmissionBox({
       const res = await unsubmitDeliverableAction(currentSubmission.id);
       if (res?.error) {
         setErrorMsg(res.error);
+      } else if (res?.revertedStatus === "CHANGES_REQUESTED_TIER2") {
+        setSuccessMsg(
+          "ยกเลิกการส่งไฟล์แก้ไขเรียบร้อยแล้ว สามารถอัปโหลดไฟล์ใหม่เพื่อส่งให้อาจารย์ประจำวิชาตรวจได้"
+        );
       } else {
         setSuccessMsg("ยกเลิกการส่งงานเรียบร้อยแล้ว สถานะกลับเป็นแบบร่าง");
       }
@@ -188,7 +200,11 @@ export function SubmissionBox({
       <ConfirmDialog
         open={showUnsubmitConfirm}
         title="ยืนยันยกเลิกการส่งงาน"
-        description="ต้องการยกเลิกการส่งงานนี้เพื่อนำกลับไปแก้ไขใช่หรือไม่? ระบบจะดึงงานออกจากคิวรอตรวจของอาจารย์ทันที"
+        description={
+          status === "SUBMITTED_TIER2"
+            ? "ต้องการดึงไฟล์แก้ไขนี้ออกจากคิวรอตรวจของอาจารย์ประจำวิชาเพื่อนำไฟล์ใหม่มาส่งแทนใช่หรือไม่?"
+            : "ต้องการยกเลิกการส่งงานนี้เพื่อนำกลับไปแก้ไขใช่หรือไม่? ระบบจะดึงงานออกจากคิวรอตรวจของอาจารย์ทันที"
+        }
         confirmLabel="ยืนยันยกเลิกการส่ง"
         variant="warning"
         loading={isPending}

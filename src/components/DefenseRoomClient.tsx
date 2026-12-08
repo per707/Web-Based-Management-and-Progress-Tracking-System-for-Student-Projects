@@ -12,6 +12,7 @@ import {
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { PdfDocumentViewer } from "@/components/PdfDocumentViewer";
 import { getProgramLevelLabel } from "@/lib/permissions";
+import { MAX_COMMENT_LENGTH } from "@/lib/textLimits";
 import {
   ArrowLeft,
   AlertCircle,
@@ -513,7 +514,9 @@ export function DefenseRoomClient({
         setErrorMsg(null);
         setSuccessMsg(null);
         startTransition(async () => {
-          const res = await instructorRevertStartDefenseAction(group.id);
+          const fd = new FormData();
+          fd.append("groupId", group.id);
+          const res = await instructorRevertStartDefenseAction(fd);
           if (res?.error) setErrorMsg(res.error);
           else {
             router.push("/defense");
@@ -1087,10 +1090,16 @@ export function DefenseRoomClient({
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="block font-semibold text-ink-secondary">
-                      ความเห็นและข้อเสนอแนะทั่วไป
-                    </label>
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="font-semibold text-ink-secondary">
+                        ความเห็นและข้อเสนอแนะทั่วไป
+                      </label>
+                      <span className="text-[11px] text-ink-muted tabular-nums">
+                        {evalComment.length}/{MAX_COMMENT_LENGTH}
+                      </span>
+                    </div>
                     <textarea
+                      maxLength={MAX_COMMENT_LENGTH}
                       value={evalComment}
                       onChange={(e) => setEvalComment(e.target.value)}
                       rows={6}
@@ -1130,10 +1139,16 @@ export function DefenseRoomClient({
 
                     {evalHasCondition && (
                       <div className="p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200 space-y-1.5">
-                        <label className="block font-semibold text-amber-950">
-                          รายละเอียดเงื่อนไขที่ต้องแก้ไขในส่วนของคุณ <span className="text-rose-500">*</span>
-                        </label>
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="font-semibold text-amber-950">
+                            รายละเอียดเงื่อนไขที่ต้องแก้ไขในส่วนของคุณ <span className="text-rose-500">*</span>
+                          </label>
+                          <span className="text-[11px] text-amber-800/80 tabular-nums">
+                            {evalConditionDetail.length}/{MAX_COMMENT_LENGTH}
+                          </span>
+                        </div>
                         <textarea
+                          maxLength={MAX_COMMENT_LENGTH}
                           value={evalConditionDetail}
                           onChange={(e) => setEvalConditionDetail(e.target.value)}
                           rows={4}
@@ -1190,8 +1205,10 @@ export function DefenseRoomClient({
                         <button
                           type="button"
                           onClick={() => {
-                            setActiveDocId("revision");
-                            setMobileDocOpen(true);
+                            handleSelectDoc("revision");
+                            if (typeof window !== "undefined" && window.innerWidth < 1024) {
+                              setMobileDocOpen(true);
+                            }
                           }}
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-emerald-200 text-primary font-semibold hover:bg-emerald-50 transition"
                         >
@@ -1465,13 +1482,19 @@ export function DefenseRoomClient({
                         <span>อาจารย์ที่ปรึกษา ({group.advisor?.name || "-"})</span>
                       </label>
                       {reqAdvisor && (
-                        <textarea
-                          rows={2}
-                          value={advCondDetail}
-                          onChange={(e) => setAdvCondDetail(e.target.value)}
-                          placeholder="ระบุสิ่งที่ต้องแก้ไขในส่วนของอาจารย์ที่ปรึกษา..."
-                          className="w-full p-2.5 rounded-xl border border-hairline bg-canvas/50 focus:bg-surface text-xs focus:outline-none focus:ring-2 focus:ring-amber-300"
-                        />
+                        <div className="space-y-1">
+                          <textarea
+                            rows={2}
+                            maxLength={MAX_COMMENT_LENGTH}
+                            value={advCondDetail}
+                            onChange={(e) => setAdvCondDetail(e.target.value)}
+                            placeholder="ระบุสิ่งที่ต้องแก้ไขในส่วนของอาจารย์ที่ปรึกษา..."
+                            className="w-full p-2.5 rounded-xl border border-hairline bg-canvas/50 focus:bg-surface text-xs focus:outline-none focus:ring-2 focus:ring-amber-300"
+                          />
+                          <div className="text-right text-[10px] text-ink-muted tabular-nums">
+                            {advCondDetail.length}/{MAX_COMMENT_LENGTH}
+                          </div>
+                        </div>
                       )}
                     </div>
 
@@ -1496,13 +1519,19 @@ export function DefenseRoomClient({
                         </span>
                       </label>
                       {Boolean(def?.expertId) && reqExpert && (
-                        <textarea
-                          rows={2}
-                          value={expCondDetail}
-                          onChange={(e) => setExpCondDetail(e.target.value)}
-                          placeholder="ระบุสิ่งที่ต้องแก้ไขในส่วนของกรรมการผู้เชี่ยวชาญ..."
-                          className="w-full p-2.5 rounded-xl border border-hairline bg-canvas/50 focus:bg-surface text-xs focus:outline-none focus:ring-2 focus:ring-amber-300"
-                        />
+                        <div className="space-y-1">
+                          <textarea
+                            rows={2}
+                            maxLength={MAX_COMMENT_LENGTH}
+                            value={expCondDetail}
+                            onChange={(e) => setExpCondDetail(e.target.value)}
+                            placeholder="ระบุสิ่งที่ต้องแก้ไขในส่วนของกรรมการผู้เชี่ยวชาญ..."
+                            className="w-full p-2.5 rounded-xl border border-hairline bg-canvas/50 focus:bg-surface text-xs focus:outline-none focus:ring-2 focus:ring-amber-300"
+                          />
+                          <div className="text-right text-[10px] text-ink-muted tabular-nums">
+                            {expCondDetail.length}/{MAX_COMMENT_LENGTH}
+                          </div>
+                        </div>
                       )}
                     </div>
 
@@ -1520,24 +1549,36 @@ export function DefenseRoomClient({
                         </span>
                       </label>
                       {reqInstructor && (
-                        <textarea
-                          rows={2}
-                          value={instCondDetail}
-                          onChange={(e) => setInstCondDetail(e.target.value)}
-                          placeholder="ระบุสิ่งที่ต้องแก้ไขในส่วนของอาจารย์ประจำวิชา..."
-                          className="w-full p-2.5 rounded-xl border border-hairline bg-canvas/50 focus:bg-surface text-xs focus:outline-none focus:ring-2 focus:ring-amber-300"
-                        />
+                        <div className="space-y-1">
+                          <textarea
+                            rows={2}
+                            maxLength={MAX_COMMENT_LENGTH}
+                            value={instCondDetail}
+                            onChange={(e) => setInstCondDetail(e.target.value)}
+                            placeholder="ระบุสิ่งที่ต้องแก้ไขในส่วนของอาจารย์ประจำวิชา..."
+                            className="w-full p-2.5 rounded-xl border border-hairline bg-canvas/50 focus:bg-surface text-xs focus:outline-none focus:ring-2 focus:ring-amber-300"
+                          />
+                          <div className="text-right text-[10px] text-ink-muted tabular-nums">
+                            {instCondDetail.length}/{MAX_COMMENT_LENGTH}
+                          </div>
+                        </div>
                       )}
                     </div>
                   </div>
                 )}
 
                 <div className="space-y-1.5">
-                  <label className="block font-semibold text-ink-secondary">
-                    ข้อเสนอแนะภาพรวมเพิ่มเติม (ไม่บังคับ)
-                  </label>
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="font-semibold text-ink-secondary">
+                      ข้อเสนอแนะภาพรวมเพิ่มเติม (ไม่บังคับ)
+                    </label>
+                    <span className="text-[11px] text-ink-muted tabular-nums">
+                      {gradingExamNote.length}/{MAX_COMMENT_LENGTH}
+                    </span>
+                  </div>
                   <textarea
                     rows={3}
+                    maxLength={MAX_COMMENT_LENGTH}
                     value={gradingExamNote}
                     onChange={(e) => setGradingExamNote(e.target.value)}
                     placeholder="สรุปผลหรือข้อแนะนำเพิ่มเติมถึงกลุ่มโครงงาน..."

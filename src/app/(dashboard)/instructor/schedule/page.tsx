@@ -3,6 +3,8 @@ import { getActiveTermWithTracks } from "@/lib/academic";
 import { getProgramLevelLabel, isSuperAdmin } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { updateTrackScheduleAction, extendWeekDeadlineAction } from "@/actions/scheduleActions";
+import { ServerActionForm } from "@/components/ServerActionForm";
+import { TrackRegistrationCard } from "@/components/TrackRegistrationCard";
 import { Calendar, Clock } from "lucide-react";
 import Link from "next/link";
 
@@ -59,10 +61,15 @@ export default async function ScheduleManagementPage({
   const selectedTrack =
     visibleTracks.find((t) => t.id === resolvedParams?.trackId) || visibleTracks[0];
 
-  const schedules = await prisma.weeklyTk2Schedule.findMany({
-    where: { trackId: selectedTrack.id },
-    orderBy: { weekNumber: "asc" },
-  });
+  const [schedules, enrolledCount] = await Promise.all([
+    prisma.weeklyTk2Schedule.findMany({
+      where: { trackId: selectedTrack.id },
+      orderBy: { weekNumber: "asc" },
+    }),
+    prisma.user.count({
+      where: { role: "STUDENT", enrolledTrackId: selectedTrack.id },
+    }),
+  ]);
 
   const defaultDateStr = selectedTrack.startDate
     ? BANGKOK_ISO_DATE_FMT.format(new Date(selectedTrack.startDate))
@@ -113,6 +120,19 @@ export default async function ScheduleManagementPage({
         )}
       </div>
 
+      {/* Track Class Join Code & MOE Curriculum Settings */}
+      <TrackRegistrationCard
+        key={selectedTrack.id}
+        trackId={selectedTrack.id}
+        trackLabel={`${getProgramLevelLabel(selectedTrack.level)} ${selectedTrack.majorName}`}
+        initialJoinCode={selectedTrack.joinCode || null}
+        initialIsOpen={selectedTrack.isRegistrationOpen}
+        initialCurriculumCode={selectedTrack.curriculumCode || null}
+        initialMajorName={selectedTrack.majorName}
+        enrolledCount={enrolledCount}
+        isAdmin={isSuperAdmin(user)}
+      />
+
       {/* Track Config Card */}
       <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm">
         <h3 className="text-sm font-bold text-slate-800 mb-3 flex items-center gap-2">
@@ -123,11 +143,10 @@ export default async function ScheduleManagementPage({
           </span>
         </h3>
 
-        <form
-          action={async (formData) => {
-            "use server";
-            await updateTrackScheduleAction(formData);
-          }}
+        <ServerActionForm
+          key={selectedTrack.id}
+          action={updateTrackScheduleAction}
+          successMessage="บันทึกวันเปิดภาคเรียนและคำนวณตาราง ทค.2 เรียบร้อยแล้ว"
           className="flex flex-wrap items-end gap-4"
         >
           <input type="hidden" name="trackId" value={selectedTrack.id} />
@@ -174,7 +193,7 @@ export default async function ScheduleManagementPage({
           >
             บันทึกและคำนวณ {selectedTrack.totalWeeks} สัปดาห์ใหม่
           </button>
-        </form>
+        </ServerActionForm>
       </div>
 
       {/* Weekly Table */}
@@ -244,11 +263,9 @@ export default async function ScheduleManagementPage({
                       {TH_DATETIME_FMT.format(new Date(s.endDate))}
                     </td>
                     <td className="p-3 text-right">
-                      <form
-                        action={async (formData) => {
-                          "use server";
-                          await extendWeekDeadlineAction(formData);
-                        }}
+                      <ServerActionForm
+                        action={extendWeekDeadlineAction}
+                        successMessage="ขยายเวลาส่งงานเรียบร้อยแล้ว"
                         className="inline-flex items-center gap-2"
                       >
                         <input type="hidden" name="trackId" value={selectedTrack.id} />
@@ -265,7 +282,7 @@ export default async function ScheduleManagementPage({
                         >
                           ขยายเวลา
                         </button>
-                      </form>
+                      </ServerActionForm>
                     </td>
                   </tr>
                 );

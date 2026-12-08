@@ -40,7 +40,8 @@ export function ProjectsDirectoryClientView({
   const [selectedTrack, setSelectedTrack] = useState<string>("ALL");
 
   const isAdvisor = userRole === "ADVISOR";
-  const isInstructorOrAdmin = userRole === "INSTRUCTOR" || userRole === "ADMIN";
+  const isInstructorOrAdmin =
+    userRole === "INSTRUCTOR" || userRole === "ADMIN" || userRole === "DEPT_HEAD";
 
   const trackOptions = useMemo(() => {
     const map = new Map<string, string>();

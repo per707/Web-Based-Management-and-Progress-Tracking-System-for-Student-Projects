@@ -87,7 +87,10 @@ export default async function AppendixPage({ params }: PageProps) {
     });
   }
 
-  if (!task) return notFound();
+  if (!task || task.category?.code !== "APPENDIX") return notFound();
+
+  const appendixTasks =
+    taskCategories.find((c) => c.code === "APPENDIX")?.tasks ?? [task];
 
   let allSubmissions = initialAllSubmissions ?? [];
   let currentSubmission = initialCurrentSubmission;
@@ -154,6 +157,43 @@ export default async function AppendixPage({ params }: PageProps) {
           )}
         </div>
       </div>
+
+      {/* Quick Switcher across Appendix items */}
+      {appendixTasks.length > 1 && (
+        <div className="bg-surface border border-hairline rounded-2xl p-2 shadow-[0_1px_2px_rgba(15,23,42,0.03)] flex flex-wrap gap-1.5">
+          {appendixTasks.map((t: any) => {
+            const isSel = t.code === task.code;
+            const sub = allSubmissions.find(
+              (s) => s.taskId === t.id && s.weekNumber === 0
+            );
+            const dotClass =
+              sub?.status === "APPROVED"
+                ? "bg-emerald-500"
+                : sub?.status?.includes("CHANGES_REQUESTED")
+                ? "bg-rose-500"
+                : sub?.status?.includes("SUBMITTED")
+                ? "bg-sky-500"
+                : "bg-slate-300";
+
+            return (
+              <Link
+                key={t.id}
+                href={`/appendix/${t.code}`}
+                className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-semibold transition border ${
+                  isSel
+                    ? "bg-primary text-white border-primary shadow-2xs"
+                    : "bg-canvas/50 text-ink-secondary border-hairline hover:bg-surface-tonal"
+                }`}
+              >
+                {!isSel && (
+                  <span className={`w-2 h-2 rounded-full shrink-0 ${dotClass}`} />
+                )}
+                <span>{t.title.split("(")[0].trim()}</span>
+              </Link>
+            );
+          })}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <div

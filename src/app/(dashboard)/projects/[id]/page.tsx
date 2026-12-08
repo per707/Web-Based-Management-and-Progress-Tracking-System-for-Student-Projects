@@ -98,7 +98,12 @@ export default async function ProjectArchivePage({
   const tk2Schedules = group.track?.weeklySchedules ?? [];
 
   // Strict Role-Based Access Control
-  if (user.role === "ADVISOR" && group.advisorId !== user.id) {
+  if (
+    user.role === "ADVISOR" &&
+    !isSuperAdmin(user) &&
+    !isDepartmentHeadUser(user) &&
+    group.advisorId !== user.id
+  ) {
     return (
       <div className="p-8 max-w-lg mx-auto text-center space-y-4">
         <div className="w-14 h-14 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center mx-auto border border-rose-200">
@@ -170,6 +175,24 @@ export default async function ProjectArchivePage({
     );
   }
 
+  const assignments = group.trackId
+    ? await prisma.courseAssignment.findMany({
+        where: { trackId: group.trackId },
+        include: {
+          slots: { orderBy: { sequence: "asc" } },
+          submissions: {
+            where: { groupId: group.id },
+            include: {
+              submittedBy: { select: { name: true } },
+              reviewedBy: { select: { name: true } },
+              items: true,
+            },
+          },
+        },
+        orderBy: [{ dueDate: "asc" }, { createdAt: "desc" }],
+      })
+    : [];
+
   return (
     <GroupProjectArchiveView
       currentUser={user}
@@ -178,6 +201,7 @@ export default async function ProjectArchivePage({
       tk2Schedules={tk2Schedules}
       appendixTasks={appendixTasks}
       submissions={group.submissions || []}
+      assignments={assignments}
     />
   );
 }
