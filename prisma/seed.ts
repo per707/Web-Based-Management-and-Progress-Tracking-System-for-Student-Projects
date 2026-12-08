@@ -2,11 +2,56 @@
 import { PrismaClient } from "@prisma/client";
 import { addDays, subDays, startOfWeek } from "date-fns";
 import bcrypt from "bcryptjs";
+import fsSync from "node:fs";
+import path from "node:path";
+
+function loadLocalEnvFile() {
+  const envFile = path.join(process.cwd(), ".env");
+  const proc = process as NodeJS.Process & { loadEnvFile?: (filePath?: string) => void };
+  if (typeof proc.loadEnvFile === "function") {
+    try {
+      proc.loadEnvFile(envFile);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+        console.warn("Could not load .env via process.loadEnvFile");
+      }
+    }
+    return;
+  }
+
+  try {
+    const content = fsSync.readFileSync(envFile, "utf8");
+    for (const rawLine of content.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith("#")) continue;
+      const eqIdx = line.indexOf("=");
+      if (eqIdx <= 0) continue;
+      const key = line.slice(0, eqIdx).trim();
+      if (process.env[key] !== undefined) continue;
+      const val = line.slice(eqIdx + 1).trim().replace(/^(['"])(.*)\1$/, "$2");
+      process.env[key] = val;
+    }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+      console.warn("Could not parse .env file");
+    }
+  }
+}
+
+loadLocalEnvFile();
 
 const prisma = new PrismaClient();
 
 async function main() {
   console.log("Cleaning database...");
+  const verifiedAt = new Date();
+  await prisma.loginAttempt.deleteMany();
+  await prisma.emailOtpVerification.deleteMany();
+  await prisma.assignmentSlotItem.deleteMany();
+  await prisma.assignmentSubmission.deleteMany();
+  await prisma.assignmentSlot.deleteMany();
+  await prisma.courseAssignment.deleteMany();
+  await prisma.defenseCommitteeReview.deleteMany();
   await prisma.notification.deleteMany();
   await prisma.announcement.deleteMany();
   await prisma.examSchedule.deleteMany();
@@ -15,6 +60,7 @@ async function main() {
   await prisma.topicDefense.deleteMany();
   await prisma.groupMember.deleteMany();
   await prisma.projectGroup.deleteMany();
+  await prisma.deliverableTask.updateMany({ data: { prerequisiteTaskId: null } });
   await prisma.deliverableTask.deleteMany();
   await prisma.taskCategory.deleteMany();
   await prisma.weeklyTk2Schedule.deleteMany();
@@ -125,17 +171,20 @@ async function main() {
     },
   });
 
-  // 8 Students: 2 PVC + 6 PVS across 4 majors
+  // 8 Students: 2 PVC + 6 PVS across 4 majors (11-digit MOE IDs)
   const pvc01 = await prisma.user.create({
     data: {
       username: "pvc01",
       password: defaultPasswordHash,
       name: "นายธนภัทร สุขสมบูรณ์",
       role: "STUDENT",
-      studentCode: "682010001",
+      studentCode: "68219091001",
+      entryYear: "68",
+      classroom: "1",
       programLevel: "PVC",
       majorCode: "PVC_ALL",
-      email: "682010001@student.college.ac.th",
+      email: "68219091001@utc.ac.th",
+      emailVerifiedAt: verifiedAt,
     },
   });
 
@@ -145,10 +194,13 @@ async function main() {
       password: defaultPasswordHash,
       name: "นางสาวกานดา นวลจันทร์",
       role: "STUDENT",
-      studentCode: "682010002",
+      studentCode: "68219091002",
+      entryYear: "68",
+      classroom: "1",
       programLevel: "PVC",
       majorCode: "PVC_ALL",
-      email: "682010002@student.college.ac.th",
+      email: "68219091002@utc.ac.th",
+      emailVerifiedAt: verifiedAt,
     },
   });
 
@@ -156,12 +208,15 @@ async function main() {
     data: {
       username: "pvs_prog01",
       password: defaultPasswordHash,
-      name: "นายอินทนนท์ บุญทรง",
+      name: "นายกิตติพงศ์ ใจดี",
       role: "STUDENT",
-      studentCode: "683010001",
+      studentCode: "68319033001",
+      entryYear: "68",
+      classroom: "3",
       programLevel: "PVS",
       majorCode: "PVS_PROG",
-      email: "683010001@student.college.ac.th",
+      email: "68319033001@utc.ac.th",
+      emailVerifiedAt: verifiedAt,
     },
   });
 
@@ -171,10 +226,13 @@ async function main() {
       password: defaultPasswordHash,
       name: "นางสาวมินตรา โชคดี",
       role: "STUDENT",
-      studentCode: "683010002",
+      studentCode: "68319033002",
+      entryYear: "68",
+      classroom: "3",
       programLevel: "PVS",
       majorCode: "PVS_PROG",
-      email: "683010002@student.college.ac.th",
+      email: "68319033002@utc.ac.th",
+      emailVerifiedAt: verifiedAt,
     },
   });
 
@@ -184,10 +242,13 @@ async function main() {
       password: defaultPasswordHash,
       name: "นายวรเมธ คงเจริญ",
       role: "STUDENT",
-      studentCode: "683020001",
+      studentCode: "68319081001",
+      entryYear: "68",
+      classroom: "1",
       programLevel: "PVS",
       majorCode: "PVS_NET",
-      email: "683020001@student.college.ac.th",
+      email: "68319081001@utc.ac.th",
+      emailVerifiedAt: verifiedAt,
     },
   });
 
@@ -197,10 +258,13 @@ async function main() {
       password: defaultPasswordHash,
       name: "นางสาวศิริพร บุญตา",
       role: "STUDENT",
-      studentCode: "683020002",
+      studentCode: "68319081002",
+      entryYear: "68",
+      classroom: "1",
       programLevel: "PVS",
       majorCode: "PVS_NET",
-      email: "683020002@student.college.ac.th",
+      email: "68319081002@utc.ac.th",
+      emailVerifiedAt: verifiedAt,
     },
   });
 
@@ -210,10 +274,13 @@ async function main() {
       password: defaultPasswordHash,
       name: "นายชัยวัฒน์ เก่งกล้า",
       role: "STUDENT",
-      studentCode: "683030001",
+      studentCode: "68319051001",
+      entryYear: "68",
+      classroom: "1",
       programLevel: "PVS",
       majorCode: "PVS_GAME",
-      email: "683030001@student.college.ac.th",
+      email: "68319051001@utc.ac.th",
+      emailVerifiedAt: verifiedAt,
     },
   });
 
@@ -223,10 +290,13 @@ async function main() {
       password: defaultPasswordHash,
       name: "นางสาวณิชา รุ่งเรือง",
       role: "STUDENT",
-      studentCode: "683040001",
+      studentCode: "68319011001",
+      entryYear: "68",
+      classroom: "1",
       programLevel: "PVS",
       majorCode: "PVS_TECH",
-      email: "683040001@student.college.ac.th",
+      email: "68319011001@utc.ac.th",
+      emailVerifiedAt: verifiedAt,
     },
   });
 
@@ -248,6 +318,8 @@ async function main() {
       code: "PVC_ALL",
       level: "PVC",
       majorName: "เทคโนโลยีคอมพิวเตอร์ (ปวช.)",
+      curriculumCode: "21909",
+      joinCode: "k7M2q9R4",
       totalWeeks: 18,
       defenseSchedulingMode: "STUDENT_BOOKING",
       instructorId: instPvc.id,
@@ -256,6 +328,8 @@ async function main() {
       code: "PVS_PROG",
       level: "PVS",
       majorName: "โปรแกรมเมอร์",
+      curriculumCode: "31903",
+      joinCode: "r4N8w2P6",
       totalWeeks: 15,
       defenseSchedulingMode: "STUDENT_BOOKING",
       instructorId: instProg.id,
@@ -264,6 +338,8 @@ async function main() {
       code: "PVS_NET",
       level: "PVS",
       majorName: "เครือข่าย",
+      curriculumCode: "31908",
+      joinCode: "h9T3v5X7",
       totalWeeks: 15,
       defenseSchedulingMode: "STUDENT_BOOKING",
       instructorId: instNet.id,
@@ -272,6 +348,8 @@ async function main() {
       code: "PVS_GAME",
       level: "PVS",
       majorName: "เกมและแอนิเมชัน",
+      curriculumCode: "31905",
+      joinCode: "m6C4b8Y2",
       totalWeeks: 15,
       defenseSchedulingMode: "STUDENT_BOOKING",
       instructorId: instGame.id,
@@ -279,7 +357,9 @@ async function main() {
     {
       code: "PVS_TECH",
       level: "PVS",
-      majorName: "เทคโนโลยีคอมพิวเตอร์",
+      majorName: "เทคโนโลยีสารสนเทศ",
+      curriculumCode: "31901",
+      joinCode: "d3F9j4K8",
       totalWeeks: 15,
       defenseSchedulingMode: "STUDENT_BOOKING",
       instructorId: instTech.id,
@@ -296,6 +376,9 @@ async function main() {
         code: td.code,
         level: td.level,
         majorName: td.majorName,
+        curriculumCode: td.curriculumCode,
+        joinCode: td.joinCode,
+        isRegistrationOpen: true,
         totalWeeks: td.totalWeeks,
         startDate: semesterStartDate,
         defenseSchedulingMode: td.defenseSchedulingMode,
@@ -303,6 +386,11 @@ async function main() {
       },
     });
     createdTracks[td.code] = track;
+
+    await prisma.user.updateMany({
+      where: { role: "STUDENT", majorCode: td.code },
+      data: { enrolledTrackId: track.id },
+    });
 
     const weekRows: any[] = [];
     for (let w = 1; w <= td.totalWeeks; w++) {

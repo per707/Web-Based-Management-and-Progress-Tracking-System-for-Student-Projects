@@ -20,10 +20,18 @@ model User {
   expertise           String?        // ความเชี่ยวชาญของอาจารย์
   bio                 String?        // คำอธิบายโปรไฟล์/ผลงาน/หัวข้อที่รับ
   savedSignatureUrl   String?        // พาธรูปลายเซ็น PNG ประจำตัวอาจารย์ (Private Storage)
+  avatarUrl           String?        // พาธรูปโปรไฟล์ส่วนตัว (Private Storage)
+  phone               String?        // เบอร์โทรศัพท์สำหรับติดต่อประสานงาน
+  lineId              String?        // LINE ID สำหรับติดต่อประสานงาน
   isDepartmentHead    Boolean        @default(false) // ตำแหน่งหัวหน้าแผนก (ถือร่วมกับบทบาทอื่นได้)
   isAdmin             Boolean        @default(false) // สิทธิ์ผู้ดูแลระบบ / จัดการเหตุฉุกเฉิน
   programLevel        String?        // "PVC" (ปวช.) | "PVS" (ปวส.) สำหรับนักศึกษา
   majorCode           String?        // "PVC_ALL" | "PVS_PROG" | "PVS_NET" | "PVS_GAME" | "PVS_TECH"
+  entryYear           String?        // ปี พ.ศ. ที่เข้าเรียน (2 หลักแรกของรหัสนักศึกษา)
+  classroom           String?        // ห้องเรียน (หลักที่ 8 ของรหัสนักศึกษา)
+  enrolledTrackId     String?
+  enrolledTrack       CourseTrack?   @relation("TrackEnrolledStudents", fields: [enrolledTrackId], references: [id], onDelete: SetNull)
+  emailVerifiedAt     DateTime?
   
   groupMemberships    GroupMember[]
   advisedGroups       ProjectGroup[] @relation("GroupAdvisor")
@@ -45,6 +53,7 @@ model User {
   @@index([programLevel, majorCode])
   @@index([role, programLevel, majorCode, studentCode])
   @@index([isDepartmentHead])
+  @@index([enrolledTrackId])
 }
 
 model ProjectGroup {
@@ -349,6 +358,9 @@ model CourseTrack {
   code                  String              // "PVC_ALL", "PVS_PROG", "PVS_NET", "PVS_GAME", "PVS_TECH"
   level                 String              // "PVC" | "PVS"
   majorName             String              // ชื่อสาขางาน/กลุ่มเรียน
+  curriculumCode        String?             // รหัสสาขาหลักสูตร สอศ. เช่น "21909", "31903" (รองรับหลายรหัสคั่นด้วยจุลภาค)
+  joinCode              String?             @unique
+  isRegistrationOpen    Boolean             @default(true)
   totalWeeks            Int                 @default(18) // ปวช.=18, ปวส.=15
   startDate             DateTime
   defenseSchedulingMode String              @default("STUDENT_BOOKING") // Unified mode: student booking + instructor open/close & fast-pass
@@ -361,6 +373,7 @@ model CourseTrack {
   weeklySchedules       WeeklyTk2Schedule[]
   groups                ProjectGroup[]
   assignments           CourseAssignment[]
+  enrolledStudents      User[]              @relation("TrackEnrolledStudents")
 
   createdAt             DateTime            @default(now())
   updatedAt             DateTime            @updatedAt
@@ -451,4 +464,32 @@ model AssignmentSlotItem {
 
   @@unique([submissionId, slotId])
   @@index([slotId])
+}
+
+model EmailOtpVerification {
+  id          String    @id @default(cuid())
+  email       String
+  studentCode String
+  purpose     String    // "REGISTER" | "RESET_PASSWORD"
+  trackId     String?
+  otpHash     String
+  attempts    Int       @default(0)
+  requestIp   String?
+  expiresAt   DateTime
+  consumedAt  DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([email, purpose, createdAt(sort: Desc)])
+  @@index([requestIp, createdAt(sort: Desc)])
+  @@index([expiresAt])
+}
+
+model LoginAttempt {
+  id         String   @id @default(cuid())
+  identifier String
+  ipAddress  String?
+  createdAt  DateTime @default(now())
+
+  @@index([identifier, createdAt])
+  @@index([ipAddress, createdAt])
 }

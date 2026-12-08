@@ -47,6 +47,14 @@ const prisma = new PrismaClient();
 
 async function main() {
   console.log("🧹 1. Cleaning database & all project data...");
+  const verifiedAt = new Date();
+  await prisma.loginAttempt.deleteMany();
+  await prisma.emailOtpVerification.deleteMany();
+  await prisma.assignmentSlotItem.deleteMany();
+  await prisma.assignmentSubmission.deleteMany();
+  await prisma.assignmentSlot.deleteMany();
+  await prisma.courseAssignment.deleteMany();
+  await prisma.defenseCommitteeReview.deleteMany();
   await prisma.notification.deleteMany();
   await prisma.announcement.deleteMany();
   await prisma.examSchedule.deleteMany();
@@ -55,6 +63,7 @@ async function main() {
   await prisma.topicDefense.deleteMany();
   await prisma.groupMember.deleteMany();
   await prisma.projectGroup.deleteMany();
+  await prisma.deliverableTask.updateMany({ data: { prerequisiteTaskId: null } });
   await prisma.deliverableTask.deleteMany();
   await prisma.taskCategory.deleteMany();
   await prisma.weeklyTk2Schedule.deleteMany();
@@ -64,12 +73,12 @@ async function main() {
 
   // Clean Supabase Cloud Storage bucket 'submissions' only when using Supabase storage driver
   const isLocalStorage = process.env.STORAGE_DRIVER === "local";
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "https://ooeoyqueyxfzhcxwcjur.supabase.co";
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
   const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
 
   if (isLocalStorage) {
     console.log("⏭️ Skipping Supabase Cloud Storage cleanup (STORAGE_DRIVER=local)");
-  } else if (supabaseKey) {
+  } else if (supabaseUrl && supabaseKey) {
     try {
       const supabase = createClient(supabaseUrl, supabaseKey, {
         auth: { persistSession: false, autoRefreshToken: false },
@@ -201,14 +210,14 @@ async function main() {
   });
 
   const studentData = [
-    { username: "pvc01", name: "นายธนภัทร สุขสมบูรณ์", code: "682010001", level: "PVC", major: "PVC_ALL" },
-    { username: "pvc02", name: "นางสาวกานดา นวลจันทร์", code: "682010002", level: "PVC", major: "PVC_ALL" },
-    { username: "pvs_prog01", name: "นายอินทนนท์ บุญทรง", code: "683010001", level: "PVS", major: "PVS_PROG" },
-    { username: "pvs_prog02", name: "นางสาวมินตรา โชคดี", code: "683010002", level: "PVS", major: "PVS_PROG" },
-    { username: "pvs_net01", name: "นายวรเมธ คงเจริญ", code: "683020001", level: "PVS", major: "PVS_NET" },
-    { username: "pvs_net02", name: "นางสาวศิริพร บุญตา", code: "683020002", level: "PVS", major: "PVS_NET" },
-    { username: "pvs_game01", name: "นายชัยวัฒน์ เก่งกล้า", code: "683030001", level: "PVS", major: "PVS_GAME" },
-    { username: "pvs_tech01", name: "นางสาวณิชา รุ่งเรือง", code: "683040001", level: "PVS", major: "PVS_TECH" },
+    { username: "pvc01", name: "นายธนภัทร สุขสมบูรณ์", code: "68219091001", entryYear: "68", classroom: "1", level: "PVC", major: "PVC_ALL" },
+    { username: "pvc02", name: "นางสาวกานดา นวลจันทร์", code: "68219091002", entryYear: "68", classroom: "1", level: "PVC", major: "PVC_ALL" },
+    { username: "pvs_prog01", name: "นายกิตติพงศ์ ใจดี", code: "68319033001", entryYear: "68", classroom: "3", level: "PVS", major: "PVS_PROG" },
+    { username: "pvs_prog02", name: "นางสาวมินตรา โชคดี", code: "68319033002", entryYear: "68", classroom: "3", level: "PVS", major: "PVS_PROG" },
+    { username: "pvs_net01", name: "นายวรเมธ คงเจริญ", code: "68319081001", entryYear: "68", classroom: "1", level: "PVS", major: "PVS_NET" },
+    { username: "pvs_net02", name: "นางสาวศิริพร บุญตา", code: "68319081002", entryYear: "68", classroom: "1", level: "PVS", major: "PVS_NET" },
+    { username: "pvs_game01", name: "นายชัยวัฒน์ เก่งกล้า", code: "68319051001", entryYear: "68", classroom: "1", level: "PVS", major: "PVS_GAME" },
+    { username: "pvs_tech01", name: "นางสาวณิชา รุ่งเรือง", code: "68319011001", entryYear: "68", classroom: "1", level: "PVS", major: "PVS_TECH" },
   ];
 
   for (const s of studentData) {
@@ -219,9 +228,12 @@ async function main() {
         name: s.name,
         role: "STUDENT",
         studentCode: s.code,
+        entryYear: s.entryYear,
+        classroom: s.classroom,
         programLevel: s.level,
         majorCode: s.major,
-        email: `${s.code}@student.college.ac.th`,
+        email: `${s.code}@utc.ac.th`,
+        emailVerifiedAt: verifiedAt,
       },
     });
   }
@@ -244,6 +256,8 @@ async function main() {
       code: "PVC_ALL",
       level: "PVC",
       majorName: "เทคโนโลยีคอมพิวเตอร์ (ปวช.)",
+      curriculumCode: "21909",
+      joinCode: "k7M2q9R4",
       totalWeeks: 18,
       defenseSchedulingMode: "STUDENT_BOOKING",
       instructorId: instPvc.id,
@@ -252,6 +266,8 @@ async function main() {
       code: "PVS_PROG",
       level: "PVS",
       majorName: "โปรแกรมเมอร์",
+      curriculumCode: "31903",
+      joinCode: "r4N8w2P6",
       totalWeeks: 15,
       defenseSchedulingMode: "STUDENT_BOOKING",
       instructorId: instProg.id,
@@ -260,6 +276,8 @@ async function main() {
       code: "PVS_NET",
       level: "PVS",
       majorName: "เครือข่าย",
+      curriculumCode: "31908",
+      joinCode: "h9T3v5X7",
       totalWeeks: 15,
       defenseSchedulingMode: "STUDENT_BOOKING",
       instructorId: instNet.id,
@@ -268,6 +286,8 @@ async function main() {
       code: "PVS_GAME",
       level: "PVS",
       majorName: "เกมและแอนิเมชัน",
+      curriculumCode: "31905",
+      joinCode: "m6C4b8Y2",
       totalWeeks: 15,
       defenseSchedulingMode: "STUDENT_BOOKING",
       instructorId: instGame.id,
@@ -275,7 +295,9 @@ async function main() {
     {
       code: "PVS_TECH",
       level: "PVS",
-      majorName: "เทคโนโลยีคอมพิวเตอร์",
+      majorName: "เทคโนโลยีสารสนเทศ",
+      curriculumCode: "31901",
+      joinCode: "d3F9j4K8",
       totalWeeks: 15,
       defenseSchedulingMode: "STUDENT_BOOKING",
       instructorId: instTech.id,
@@ -289,11 +311,19 @@ async function main() {
         code: td.code,
         level: td.level,
         majorName: td.majorName,
+        curriculumCode: td.curriculumCode,
+        joinCode: td.joinCode,
+        isRegistrationOpen: true,
         totalWeeks: td.totalWeeks,
         startDate: semesterStartDate,
         defenseSchedulingMode: td.defenseSchedulingMode,
         instructorId: td.instructorId,
       },
+    });
+
+    await prisma.user.updateMany({
+      where: { role: "STUDENT", majorCode: td.code },
+      data: { enrolledTrackId: track.id },
     });
 
     for (let w = 1; w <= td.totalWeeks; w++) {
